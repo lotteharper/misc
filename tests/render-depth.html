@@ -19,6 +19,35 @@
     flush();
     assert(rendererState.renderer instanceof THREE.WebGLRenderer, "uses Three.js WebGLRenderer");
     assert(rendererState.renderer.shadowMap.enabled, "shadows enabled");
+    const outline = rendererState.scene.getObjectByName("selectionOutline");
+    const originalPosition = [...camera.pos];
+    const originalRotation = [...camera.rot];
+    const selectionY = 100;
+    const selectionKey = blockKey(200, selectionY, 202);
+    const nextSelectionKey = blockKey(201, selectionY, 202);
+    blockEdits.set(selectionKey, {
+      x: 200, y: selectionY, z: 202, type: "dirt", color: ITEM_DEFINITIONS.dirt.color
+    });
+    blockEdits.set(nextSelectionKey, {
+      x: 201, y: selectionY, z: 202, type: "torch", color: ITEM_DEFINITIONS.torch.color
+    });
+    camera.pos = [200.5, selectionY + 0.5 - EYE_HEIGHT, 200];
+    camera.rot = [0, 0];
+    render();
+    assert(outline.visible && outline.position.equals(new THREE.Vector3(200.5, selectionY + 0.5, 202.5)),
+      "outline follows the block under the crosshair");
+    assert(outline.material.color.getHex() === 0 && outline.material.depthTest &&
+      !outline.material.depthWrite, "outline is black and respects scene depth");
+    camera.pos[0] = 201.5;
+    render();
+    assert(outline.visible && outline.position.x === 201.5, "outline moves to a targeted object");
+    blockEdits.delete(nextSelectionKey);
+    render();
+    assert(!outline.visible, "outline disappears when nothing is targeted");
+    blockEdits.delete(selectionKey);
+    camera.pos = originalPosition;
+    camera.rot = originalRotation;
+    flush();
     const mathUtils = THREE.MathUtils;
     THREE.MathUtils = undefined;
     try {
