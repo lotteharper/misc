@@ -134,6 +134,51 @@
       assert(!sunDisc.visible && skyDome.material.uniforms.twilight.value === 0,
         "the sun and warm horizon glow disappear at midnight");
 
+      const stars = scene.getObjectByName("stars");
+      const clouds = scene.getObjectByName("clouds");
+      const skyObjects = scene.children.map(child => [child, child.visible]);
+      const overhead = new THREE.PerspectiveCamera(110, 1, 0.1, 150);
+      const skyBrightness = (time, showStars, showClouds) => {
+        Date.now = () => time;
+        rendererState.render();
+        for (const [child] of skyObjects) {
+          child.visible = child === skyDome || (child === stars && showStars && time === 0) ||
+            (child === clouds && showClouds);
+        }
+        overhead.position.copy(rendererState.view.position);
+        overhead.lookAt(overhead.position.clone().add(new THREE.Vector3(0, 1, 0.01)));
+        return brightness(overhead);
+      };
+      const nightSky = skyBrightness(0, false, false);
+      assert(skyBrightness(0, true, false) > nightSky, "stars visibly brighten the night sky");
+      assert(skyBrightness(0, false, true) > nightSky, "clouds are visible at night");
+      const daySky = skyBrightness(900000, false, false);
+      assert(skyBrightness(900000, false, true) > daySky, "clouds are visible during the day");
+      const cover = new THREE.Mesh(new THREE.PlaneGeometry(100, 100),
+        new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }));
+      cover.position.copy(rendererState.view.position).add(new THREE.Vector3(0, 3, 0));
+      cover.rotation.x = Math.PI / 2;
+      scene.add(cover);
+      assert(skyBrightness(0, true, true) === 0, "terrain can occlude stars and clouds");
+      scene.remove(cover);
+      cover.geometry.dispose();
+      cover.material.dispose();
+      Date.now = () => 440000;
+      rendererState.render();
+      assert(stars.visible && stars.material.uniforms.opacity.value > 0 &&
+        stars.material.uniforms.opacity.value < 1, "stars fade near sunrise");
+      Date.now = () => 900000;
+      rendererState.render();
+      assert(!stars.visible && clouds.visible, "stars disappear during the day but clouds remain");
+      const sizes = stars.geometry.getAttribute("size").array;
+      assert(Math.max(...sizes) > Math.min(...sizes), "stars have varying square sizes");
+      camera.pos[0] += 10;
+      rendererState.render();
+      assert(stars.position.equals(rendererState.view.position) && clouds.position.equals(rendererState.view.position),
+        "stars and clouds remain centered on the moving camera");
+      camera.pos[0] -= 10;
+      for (const [child, visible] of skyObjects) child.visible = visible;
+
       Date.now = () => 0;
       rendererState.render();
 
