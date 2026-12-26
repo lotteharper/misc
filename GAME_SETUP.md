@@ -15,7 +15,18 @@ share the same database and have synchronized clocks.
 Nearby players display their authenticated usernames above their avatars within
 16 blocks. Their bodies turn with their view direction, and their heads tilt as
 they look up or down. The consumer supplies names and orientation to both
-existing and joining players.
+existing and joining players. Avatars swing their limbs while walking and show
+the selected item in their hand.
+
+The inventory's armor panel equips a cap, chestplate, leggings, and boots. Craft
+them from copper, iron, gold, or diamond ore, select a piece in the hotbar and
+click its armor slot (or drag it there). Click an occupied slot with a different
+item selected to unequip it. The panel lists each piece and its contribution to
+combat damage reduction; full sets protect by 12%, 24%, 36%, or 48% respectively.
+Mixed sets add their individual protection values. Armor does not reduce fall
+damage. Equipped pieces are saved alongside the 27 inventory slots; old saves
+remain supported. Deploy the updated consumer with the updated client so armor
+and selected items are accepted and synchronized.
 
 Leaf decay runs near active players. Unsupported leaves disappear gradually and
 drop saplings and apples as they decay. An intact tree canopy yields at least

@@ -68,9 +68,12 @@ function createVoxelRenderer() {
   const avatarBodyGeometry = new THREE.BoxGeometry(0.65, 0.85, 0.4);
   const avatarHeadGeometry = new THREE.BoxGeometry(0.42, 0.42, 0.42);
   const avatarEyeGeometry = new THREE.BoxGeometry(0.055, 0.065, 0.01);
+  const avatarArmGeometry = new THREE.BoxGeometry(0.2, 0.6, 0.24);
+  const avatarLegGeometry = new THREE.BoxGeometry(0.26, 0.48, 0.3);
   const doorGeometry = new THREE.BoxGeometry(1, 1, DOOR_THICKNESS);
   const avatarHeadMaterial = new THREE.MeshLambertMaterial({ color: 0xe4bd96 });
   const avatarEyeMaterial = new THREE.MeshLambertMaterial({ color: 0x29211e });
+  const avatarLegMaterial = new THREE.MeshLambertMaterial({ color: 0x394659 });
   const arrowShaftGeometry = new THREE.BoxGeometry(0.06, 0.06, 0.7);
   const arrowTipGeometry = new THREE.ConeGeometry(0.09, 0.18, 4);
   const arrowFletchingGeometry = new THREE.BoxGeometry(0.18, 0.18, 0.12);
@@ -347,6 +350,7 @@ function createVoxelRenderer() {
       if (!remotePlayers.has(id)) {
         world.remove(avatar.group);
         avatar.material.dispose();
+        if (avatar.held) avatar.held.material.dispose();
         if (avatar.nametag) {
           scene.remove(avatar.nametag);
           avatar.nametag.material.map.dispose();
@@ -379,11 +383,87 @@ function createVoxelRenderer() {
         body.castShadow = head.castShadow = true;
         neck.add(head);
         group.add(body, neck);
+        const arms = [-1, 1].map(side => {
+          const pivot = new THREE.Group();
+          pivot.position.set(side * 0.43, 1.22, 0);
+          const arm = new THREE.Mesh(avatarArmGeometry, material);
+          arm.position.y = -0.3;
+          arm.castShadow = true;
+          pivot.add(arm);
+          group.add(pivot);
+          return pivot;
+        });
+        const legs = [-1, 1].map(side => {
+          const pivot = new THREE.Group();
+          pivot.position.set(side * 0.17, 0.48, 0);
+          const leg = new THREE.Mesh(avatarLegGeometry, avatarLegMaterial);
+          leg.position.y = -0.24;
+          leg.castShadow = true;
+          pivot.add(leg);
+          group.add(pivot);
+          return pivot;
+        });
         world.add(group);
         group.rotation.y = Math.atan2(Math.sin(yaw), Math.cos(yaw));
         neck.rotation.x = -pitch;
-        avatar = { group, neck, material };
+        avatar = { group, neck, material, arms, legs, phase: 0, movingFor: 0,
+          lastX: position.x, lastZ: position.z };
         avatars.set(id, avatar);
+      }
+      if (Math.hypot(position.x - avatar.lastX, position.z - avatar.lastZ) > 0.001) {
+        avatar.movingFor = 200;
+      } else {
+        avatar.movingFor = Math.max(0, avatar.movingFor - dt);
+      }
+      avatar.lastX = position.x;
+      avatar.lastZ = position.z;
+      avatar.phase += Math.max(0, dt) / 1000;
+      const walking = avatar.movingFor > 0;
+      const swing = walking ? Math.sin(avatar.phase * 9) * 0.6 : 0;
+      const idle = Math.sin(avatar.phase * 2) * 0.07;
+      avatar.legs[0].rotation.x = swing;
+      avatar.legs[1].rotation.x = -swing;
+      avatar.arms[0].rotation.x = -swing + idle;
+      avatar.arms[1].rotation.x = swing - idle;
+      const heldType = typeof position.held === "string" && ITEM_DEFINITIONS[position.held]
+        ? position.held : null;
+      if (avatar.heldType !== heldType) {
+        if (avatar.held) {
+          avatar.arms[1].remove(avatar.held);
+          avatar.held.material.dispose();
+          avatar.held = null;
+        }
+        avatar.heldType = heldType;
+        if (heldType) {
+          let texture = dropTextures.get(`held:${heldType}`);
+          if (!texture) {
+            const image = document.createElement("canvas");
+            image.width = image.height = 128;
+            const context = image.getContext("2d");
+            const icon = itemIcon(heldType);
+            if (icon) {
+              context.font = "96px sans-serif";
+              context.textAlign = "center";
+              context.textBaseline = "middle";
+              context.fillText(icon, 64, 68);
+            } else {
+              context.fillStyle = ITEM_DEFINITIONS[heldType].color;
+              context.fillRect(22, 22, 84, 84);
+              context.strokeStyle = "#333";
+              context.lineWidth = 5;
+              context.strokeRect(22, 22, 84, 84);
+            }
+            texture = new THREE.CanvasTexture(image);
+            texture.colorSpace = THREE.SRGBColorSpace;
+            dropTextures.set(`held:${heldType}`, texture);
+          }
+          avatar.held = new THREE.Sprite(new THREE.SpriteMaterial({
+            map: texture, transparent: true, depthWrite: false, toneMapped: false
+          }));
+          avatar.held.position.set(0, -0.62, 0.12);
+          avatar.held.scale.set(0.48, 0.48, 1);
+          avatar.arms[1].add(avatar.held);
+        }
       }
       avatar.group.position.set(position.x, position.y, position.z);
       const blend = 1 - Math.exp(-Math.max(0, dt) / 100);

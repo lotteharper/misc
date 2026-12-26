@@ -68,6 +68,21 @@ class WorldConsumerTests(unittest.IsolatedAsyncioTestCase):
         for item in inventory[4:8]:
             self.assertEqual(consumers.clean_item(item), item)
 
+    def test_armor_inventory_and_held_item_validation(self):
+        inventory = [None] * 31
+        inventory[0] = {"type": "copper_boots", "color": "#c26f3d", "count": 2}
+        inventory[27] = {"type": "diamond_cap", "color": "#44dfe0", "count": 1}
+        self.assertEqual(consumers.clean_inventory(inventory), inventory)
+        inventory[28] = inventory[27]
+        self.assertIsNone(consumers.clean_inventory(inventory))
+        inventory[28] = None
+        inventory[27] = {**inventory[27], "count": 2}
+        self.assertIsNone(consumers.clean_inventory(inventory))
+        position = {"x": 1, "y": 2, "z": 3, "yaw": 0, "pitch": 0, "held": "bow"}
+        self.assertEqual(consumers.clean_position(position), position)
+        position["held"] = "not_an_item"
+        self.assertIsNone(consumers.clean_position(position))
+
     async def test_authenticated_username_is_broadcast_on_connect_and_movement(self):
         self.consumer.scope = {
             "user": types.SimpleNamespace(pk=1, username="Alice", is_authenticated=True),
@@ -99,6 +114,16 @@ class WorldConsumerTests(unittest.IsolatedAsyncioTestCase):
         self.consumer.lease_task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await self.consumer.lease_task
+
+    async def test_held_item_is_broadcast_with_position(self):
+        self.consumer.username = "Alice"
+        self.consumer.last_position_saved_at = None
+        self.consumer.save_position = AsyncMock()
+        position = {"x": 1, "y": 2, "z": 3, "yaw": 0, "pitch": 0, "held": "bow"}
+        await self.consumer.receive_position(position)
+        event = self.consumer.channel_layer.group_send.await_args.args[1]
+        self.assertEqual(event["message"]["position"]["held"], "bow")
+        self.consumer.save_position.assert_awaited_once_with(position)
 
     async def test_duplicate_connection_does_not_initialize_or_clean_up_player(self):
         self.consumer = consumers.WorldConsumer()

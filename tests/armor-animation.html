@@ -1,0 +1,100 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Armor and avatar tests</title>
+<pre id="result">Running...</pre>
+<iframe id="game" src="../index.html" width="640" height="480"></iframe>
+<script>
+  function runTests() {
+    const failures = [];
+    const assert = (condition, message) => { if (!condition) failures.push(message); };
+    const originalSocket = window.WebSocket;
+    class TestSocket {
+      static OPEN = 1;
+      constructor() { this.readyState = 1; this.listeners = {}; this.sent = []; }
+      addEventListener(type, handler) { this.listeners[type] = handler; }
+      send(message) { this.sent.push(JSON.parse(message)); }
+      receive(message) { this.listeners.message({ data: JSON.stringify(message) }); }
+    }
+    window.WebSocket = TestSocket;
+    try {
+      connectWorldSocket();
+      worldSocket.receive({ type: "welcome", player_id: "self", players: [],
+        edits: [], containers: [], inventory: Array(27).fill(null) });
+      assert(itemIcon("bow") === "🏹", "bow uses bow emoji");
+      for (const tier of Object.keys(ARMOR_TIERS)) {
+        for (const part of ARMOR_PARTS) {
+          const recipe = CRAFTING_RECIPES.find(entry => entry.id === `${tier}_${part}`);
+          inventory.fill(null);
+          inventory[0] = { type: `${tier}_ore`, color: ITEM_DEFINITIONS[`${tier}_ore`].color, count: 16 };
+          craftRecipe(recipe);
+          assert(inventory.some(item => item?.type === recipe.id), `${recipe.id} can be crafted`);
+        }
+      }
+      inventory.fill(null);
+      inventory[0] = { type: "diamond_cap", color: ITEM_DEFINITIONS.diamond_cap.color, count: 2 };
+      selectedSlot = 0;
+      changeArmor(0);
+      assert(armor[0]?.type === "diamond_cap" && inventory[0].count === 1,
+        "equipping takes one item from a stack");
+      assert(armorStatus.textContent.includes("1 / 4") && armorStatus.textContent.includes("8%"),
+        "armor status describes equipped pieces and protection");
+      assert(inventoryPayload().length === 31, "armor is included in saved inventory");
+      const saved = inventoryPayload();
+      armor.fill(null);
+      applyServerInventory(saved);
+      assert(armor[0]?.type === "diamond_cap", "armor is restored from saved inventory");
+      playerHealth = 20;
+      lastDamageAt = -Infinity;
+      takeDamage(10, true);
+      assert(Math.abs(playerHealth - 10.8) < 0.0001, "armor reduces combat damage");
+      lastDamageAt = -Infinity;
+      takeDamage(2);
+      assert(Math.abs(playerHealth - 8.8) < 0.0001, "fall damage is unchanged");
+      armor[1] = { type: "copper_chestplate", color: ITEM_DEFINITIONS.copper_chestplate.color, count: 1 };
+      renderArmor();
+      assert(armorStatus.textContent.includes("12%"), "mixed ore protection is additive");
+      armor[1] = null;
+      inventory[0] = null;
+      changeArmor(0);
+      assert(!armor[0] && inventory.some(item => item?.type === "diamond_cap"),
+        "unequipping returns the item to inventory");
+      inventory[0] = { type: "bow", color: ITEM_DEFINITIONS.bow.color, count: 1 };
+      renderInventory();
+      sendPlayerPosition();
+      assert(!heldItemElement.hidden && heldItemElement.textContent.includes("Bow") &&
+        worldSocket.sent.at(-1).position.held === "bow", "held item is visible and sent to peers");
+
+      const pos = { x: 2, y: 100, z: 5, yaw: 0, pitch: 0, held: "bow" };
+      setRemotePlayer("other", pos, "Other");
+      frameDeltaMs = 100;
+      rendererState.render();
+      const world = rendererState.scene.children.find(child => child.scale.x === -1);
+      const avatar = world.children.find(child => child.isGroup && child.position.y === 100);
+      const arm = avatar.children[3];
+      const leg = avatar.children[4];
+      assert(arm.children.some(child => child.isSprite), "remote player holds the item");
+      const idleRotation = arm.rotation.x;
+      rendererState.render();
+      assert(arm.rotation.x !== idleRotation, "arms animate while standing");
+      setRemotePlayer("other", { ...pos, x: 2.2, held: "stone" }, "Other");
+      rendererState.render();
+      assert(Math.abs(leg.rotation.x) > 0.01 && arm.children.some(child => child.isSprite),
+        "walking animates legs and held item updates");
+      setRemotePlayer("other", { ...pos, x: 2.2, held: null }, "Other");
+      rendererState.render();
+      assert(!arm.children.some(child => child.isSprite), "remote hand clears when empty");
+    } finally {
+      window.WebSocket = originalSocket;
+    }
+    return failures;
+  }
+  document.getElementById("game").addEventListener("load", event => {
+    const result = document.getElementById("result");
+    try {
+      const failures = event.target.contentWindow.eval(`(${runTests.toString()})()`);
+      result.textContent = failures.length ? `FAIL\n${failures.join("\n")}` : "PASS";
+    } catch (error) {
+      result.textContent = `FAIL\n${error.stack}`;
+    }
+  });
+</script>
