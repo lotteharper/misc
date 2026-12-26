@@ -83,6 +83,14 @@ class WorldConsumerTests(unittest.IsolatedAsyncioTestCase):
         position["held"] = "not_an_item"
         self.assertIsNone(consumers.clean_position(position))
 
+    def test_position_armor_validation(self):
+        position = {"x": 1, "y": 2, "z": 3, "yaw": 0, "pitch": 0}
+        self.assertEqual(consumers.clean_position(position), position)
+        position["armor"] = ["diamond_cap", "copper_chestplate", None, "gold_boots"]
+        self.assertEqual(consumers.clean_position(position), position)
+        for invalid in ([], ["diamond_cap"] * 4, [None, None, None, 1], "diamond_cap"):
+            self.assertIsNone(consumers.clean_position({**position, "armor": invalid}))
+
     async def test_authenticated_username_is_broadcast_on_connect_and_movement(self):
         self.consumer.scope = {
             "user": types.SimpleNamespace(pk=1, username="Alice", is_authenticated=True),
@@ -119,10 +127,12 @@ class WorldConsumerTests(unittest.IsolatedAsyncioTestCase):
         self.consumer.username = "Alice"
         self.consumer.last_position_saved_at = None
         self.consumer.save_position = AsyncMock()
-        position = {"x": 1, "y": 2, "z": 3, "yaw": 0, "pitch": 0, "held": "bow"}
+        position = {"x": 1, "y": 2, "z": 3, "yaw": 0, "pitch": 0, "held": "bow",
+                    "armor": ["iron_cap", None, "gold_leggings", None]}
         await self.consumer.receive_position(position)
         event = self.consumer.channel_layer.group_send.await_args.args[1]
         self.assertEqual(event["message"]["position"]["held"], "bow")
+        self.assertEqual(event["message"]["position"]["armor"], position["armor"])
         self.consumer.save_position.assert_awaited_once_with(position)
 
     async def test_duplicate_connection_does_not_initialize_or_clean_up_player(self):

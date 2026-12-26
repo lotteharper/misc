@@ -70,10 +70,16 @@ function createVoxelRenderer() {
   const avatarEyeGeometry = new THREE.BoxGeometry(0.055, 0.065, 0.01);
   const avatarArmGeometry = new THREE.BoxGeometry(0.2, 0.6, 0.24);
   const avatarLegGeometry = new THREE.BoxGeometry(0.26, 0.48, 0.3);
+  const avatarCapGeometry = new THREE.BoxGeometry(0.44, 0.15, 0.44);
+  const avatarLeggingsGeometry = new THREE.BoxGeometry(0.28, 0.28, 0.32);
+  const avatarBootGeometry = new THREE.BoxGeometry(0.29, 0.2, 0.33);
   const doorGeometry = new THREE.BoxGeometry(1, 1, DOOR_THICKNESS);
   const avatarHeadMaterial = new THREE.MeshLambertMaterial({ color: 0xe4bd96 });
   const avatarEyeMaterial = new THREE.MeshLambertMaterial({ color: 0x29211e });
   const avatarLegMaterial = new THREE.MeshLambertMaterial({ color: 0x394659 });
+  const armorMaterials = Object.fromEntries(Object.keys(ARMOR_TIERS).map(tier =>
+    [tier, new THREE.MeshLambertMaterial({ color: ITEM_DEFINITIONS[`${tier}_ore`].color })]
+  ));
   const arrowShaftGeometry = new THREE.BoxGeometry(0.06, 0.06, 0.7);
   const arrowTipGeometry = new THREE.ConeGeometry(0.09, 0.18, 4);
   const arrowFletchingGeometry = new THREE.BoxGeometry(0.18, 0.18, 0.12);
@@ -372,6 +378,9 @@ function createVoxelRenderer() {
         const body = new THREE.Mesh(avatarBodyGeometry, material);
         const neck = new THREE.Group();
         const head = new THREE.Mesh(avatarHeadGeometry, avatarHeadMaterial);
+        const cap = new THREE.Mesh(avatarCapGeometry, avatarHeadMaterial);
+        cap.position.y = 0.35;
+        cap.visible = false;
         body.position.y = 0.85;
         neck.position.y = 1.29;
         head.position.y = 0.21;
@@ -381,7 +390,7 @@ function createVoxelRenderer() {
           head.add(eye);
         }
         body.castShadow = head.castShadow = true;
-        neck.add(head);
+        neck.add(head, cap);
         group.add(body, neck);
         const arms = [-1, 1].map(side => {
           const pivot = new THREE.Group();
@@ -400,13 +409,21 @@ function createVoxelRenderer() {
           leg.position.y = -0.24;
           leg.castShadow = true;
           pivot.add(leg);
+          const leggings = new THREE.Mesh(avatarLeggingsGeometry, avatarLegMaterial);
+          leggings.position.y = -0.14;
+          leggings.visible = false;
+          pivot.add(leggings);
+          const boot = new THREE.Mesh(avatarBootGeometry, avatarLegMaterial);
+          boot.position.y = -0.38;
+          boot.visible = false;
+          pivot.add(boot);
           group.add(pivot);
           return pivot;
         });
         world.add(group);
         group.rotation.y = Math.atan2(Math.sin(yaw), Math.cos(yaw));
         neck.rotation.x = -pitch;
-        avatar = { group, neck, material, arms, legs, phase: 0, movingFor: 0,
+        avatar = { group, body, cap, neck, material, arms, legs, phase: 0, movingFor: 0,
           lastX: position.x, lastZ: position.z };
         avatars.set(id, avatar);
       }
@@ -425,6 +442,27 @@ function createVoxelRenderer() {
       avatar.legs[1].rotation.x = -swing;
       avatar.arms[0].rotation.x = -swing + idle;
       avatar.arms[1].rotation.x = swing - idle;
+      const equipped = Array.isArray(position.armor) ? position.armor : [];
+      const armorMaterial = index => {
+        const type = equipped[index];
+        if (typeof type !== "string" || !type.endsWith(`_${ARMOR_PARTS[index]}`)) return null;
+        const tier = type.slice(0, -ARMOR_PARTS[index].length - 1);
+        return Object.hasOwn(armorMaterials, tier) ? armorMaterials[tier] : null;
+      };
+      const capMaterial = armorMaterial(0);
+      avatar.cap.visible = !!capMaterial;
+      if (capMaterial) avatar.cap.material = capMaterial;
+      const chestMaterial = armorMaterial(1) || avatar.material;
+      avatar.body.material = chestMaterial;
+      for (const arm of avatar.arms) arm.children[0].material = chestMaterial;
+      for (const [index, childIndex] of [[2, 1], [3, 2]]) {
+        const material = armorMaterial(index);
+        for (const leg of avatar.legs) {
+          const piece = leg.children[childIndex];
+          piece.visible = !!material;
+          if (material) piece.material = material;
+        }
+      }
       const heldType = typeof position.held === "string" && ITEM_DEFINITIONS[position.held]
         ? position.held : null;
       if (avatar.heldType !== heldType) {

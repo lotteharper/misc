@@ -36,6 +36,11 @@
       changeArmor(0);
       assert(armor[0]?.type === "diamond_cap" && inventory[0].count === 1,
         "equipping takes one item from a stack");
+      const preview = document.getElementById("armorPreview");
+      assert(!preview.querySelector(".cap").hidden &&
+        preview.style.getPropertyValue("--cap") === ITEM_DEFINITIONS.diamond_ore.color &&
+        worldSocket.sent.at(-1).position.armor[0] === "diamond_cap",
+        "equipping updates the local preview and broadcasts armor");
       assert(armorStatus.textContent.includes("1 / 4") && armorStatus.textContent.includes("8%"),
         "armor status describes equipped pieces and protection");
       assert(inventoryPayload().length === 31, "armor is included in saved inventory");
@@ -51,13 +56,23 @@
       takeDamage(2);
       assert(Math.abs(playerHealth - 8.8) < 0.0001, "fall damage is unchanged");
       armor[1] = { type: "copper_chestplate", color: ITEM_DEFINITIONS.copper_chestplate.color, count: 1 };
+      armor[2] = { type: "iron_leggings", color: ITEM_DEFINITIONS.iron_leggings.color, count: 1 };
+      armor[3] = { type: "gold_boots", color: ITEM_DEFINITIONS.gold_boots.color, count: 1 };
       renderArmor();
-      assert(armorStatus.textContent.includes("12%"), "mixed ore protection is additive");
-      armor[1] = null;
+      assert(armorStatus.textContent.includes("26%") &&
+        preview.style.getPropertyValue("--chestplate") === ITEM_DEFINITIONS.copper_ore.color &&
+        preview.style.getPropertyValue("--leggings") === ITEM_DEFINITIONS.iron_ore.color &&
+        preview.style.getPropertyValue("--boots") === ITEM_DEFINITIONS.gold_ore.color &&
+        [...preview.querySelectorAll(".boot")].every(boot => !boot.hidden),
+        "mixed armor updates protection and all preview pieces");
+      armor.fill(null, 1);
       inventory[0] = null;
       changeArmor(0);
       assert(!armor[0] && inventory.some(item => item?.type === "diamond_cap"),
         "unequipping returns the item to inventory");
+      assert(preview.querySelector(".cap").hidden &&
+        worldSocket.sent.at(-1).position.armor[0] === null,
+        "unequipping clears the preview and broadcasts armor");
       inventory[0] = { type: "bow", color: ITEM_DEFINITIONS.bow.color, count: 1 };
       renderInventory();
       sendPlayerPosition();
@@ -72,6 +87,25 @@
       const avatar = world.children.find(child => child.isGroup && child.position.y === 100);
       const arm = avatar.children[3];
       const leg = avatar.children[4];
+      const body = avatar.children[0];
+      const defaultBodyMaterial = body.material;
+      const pieces = ["copper_cap", "iron_chestplate", "gold_leggings", "diamond_boots"];
+      setRemotePlayer("other", { ...pos, armor: pieces }, "Other");
+      rendererState.render();
+      const cap = avatar.children[1].children[1];
+      const leggings = leg.children[1];
+      const boot = leg.children[2];
+      assert(cap.visible && cap.material.color.getHexString() === "c26f3d" &&
+        body.material.color.getHexString() === "cdb8a6" &&
+        arm.children[0].material === body.material &&
+        leggings.visible && leggings.material.color.getHexString() === "f0c53b" &&
+        boot.visible && boot.material.color.getHexString() === "44dfe0",
+        "mixed armor covers the avatar with the matching ore colors");
+      setRemotePlayer("other", pos, "Other");
+      rendererState.render();
+      assert(!cap.visible && !leggings.visible && !boot.visible &&
+        body.material === defaultBodyMaterial && arm.children[0].material === defaultBodyMaterial,
+        "missing armor clears equipped pieces");
       assert(arm.children.some(child => child.isSprite), "remote player holds the item");
       const idleRotation = arm.rotation.x;
       rendererState.render();

@@ -104,6 +104,17 @@ def clean_position(value):
         if held is not None and (not isinstance(held, str) or held not in ITEM_TYPES):
             return None
         position["held"] = held
+    if "armor" in value:
+        armor = value["armor"]
+        if not isinstance(armor, list) or len(armor) != len(ARMOR_PARTS):
+            return None
+        for item, part in zip(armor, ARMOR_PARTS):
+            if item is not None and (
+                not isinstance(item, str)
+                or item not in {f"{tier}_{part}" for tier in ARMOR_TIERS}
+            ):
+                return None
+        position["armor"] = armor[:]
     return position
 
 

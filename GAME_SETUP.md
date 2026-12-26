@@ -24,7 +24,8 @@ click its armor slot (or drag it there). Click an occupied slot with a different
 item selected to unequip it. The panel lists each piece and its contribution to
 combat damage reduction; full sets protect by 12%, 24%, 36%, or 48% respectively.
 Mixed sets add their individual protection values. Armor does not reduce fall
-damage. Equipped pieces are saved alongside the 27 inventory slots; old saves
+damage. Equipped pieces appear in the inventory preview and on multiplayer
+avatars, using their ore's color. Equipped pieces are saved alongside the 27 inventory slots; old saves
 remain supported. Deploy the updated consumer with the updated client so armor
 and selected items are accepted and synchronized.
 
