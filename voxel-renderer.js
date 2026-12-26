@@ -50,7 +50,64 @@ function createVoxelRenderer() {
   sunDisc.name = "sunDisc";
   moonDisc.name = "moonDisc";
   scene.add(sunDisc, moonDisc);
+  const sunDayColor = new THREE.Color(0xffe27a);
+  const sunHorizonColor = new THREE.Color(0xff773f);
   const skyDirection = new THREE.Vector3();
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(120, 32, 16),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, depthTest: false, toneMapped: false,
+      uniforms: {
+        daylight: { value: 0 },
+        twilight: { value: 0 },
+        sunDirection: { value: new THREE.Vector3() },
+        nightZenith: { value: new THREE.Color(0x263957) },
+        nightHorizon: { value: new THREE.Color(0x344961) },
+        dayZenith: { value: new THREE.Color(0x79b9eb) },
+        dayHorizon: { value: new THREE.Color(0xc5e2f4) },
+        sunsetRed: { value: new THREE.Color(0xdf552e) },
+        sunsetYellow: { value: new THREE.Color(0xffc15c) }
+      },
+      vertexShader: `
+        varying vec3 skyPosition;
+        void main() {
+          skyPosition = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float daylight;
+        uniform float twilight;
+        uniform vec3 sunDirection;
+        uniform vec3 nightZenith;
+        uniform vec3 nightHorizon;
+        uniform vec3 dayZenith;
+        uniform vec3 dayHorizon;
+        uniform vec3 sunsetRed;
+        uniform vec3 sunsetYellow;
+        varying vec3 skyPosition;
+        void main() {
+          vec3 direction = normalize(skyPosition);
+          float height = max(direction.y, 0.0);
+          float horizon = 1.0 - smoothstep(0.0, 0.7, height);
+          vec3 night = mix(nightZenith, nightHorizon, horizon);
+          vec3 day = mix(dayZenith, dayHorizon, horizon);
+          vec3 color = mix(night, day, daylight);
+          vec2 horizontal = direction.xz / max(length(direction.xz), 0.0001);
+          float towardSun = max(dot(horizontal, normalize(sunDirection.xz)), 0.0);
+          float glow = twilight * pow(towardSun, 2.0) * (1.0 - smoothstep(0.0, 0.55, height));
+          vec3 warm = mix(sunsetYellow, sunsetRed, smoothstep(0.02, 0.35, height));
+          color = mix(color, warm, glow * 0.9);
+          gl_FragColor = vec4(color, 1.0);
+          #include <colorspace_fragment>
+        }
+      `
+    })
+  );
+  skyDome.name = "skyDome";
+  skyDome.renderOrder = -1000;
+  skyDome.frustumCulled = false;
+  scene.add(skyDome);
 
   const torchLights = new Map();
   const terrainMaterial = new THREE.MeshLambertMaterial({
@@ -639,6 +696,13 @@ function createVoxelRenderer() {
     skyDirection.set(-Math.cos(angle), Math.sin(angle), 0.5).normalize().multiplyScalar(100);
     sunDisc.position.copy(view.position).add(skyDirection);
     moonDisc.position.copy(view.position).sub(skyDirection);
+    skyDome.position.copy(view.position);
+    skyDome.material.uniforms.sunDirection.value.copy(skyDirection).normalize();
+    skyDome.material.uniforms.daylight.value = twilight * (0.35 + daylight * 0.65);
+    skyDome.material.uniforms.twilight.value =
+      Math.pow(Math.max(0, 1 - Math.abs(Math.sin(angle)) / 0.32), 1.5);
+    sunDisc.material.color.copy(sunDayColor).lerp(
+      sunHorizonColor, skyDome.material.uniforms.twilight.value);
     sunDisc.visible = Math.sin(angle) >= 0;
     moonDisc.visible = Math.sin(angle) < 0;
     sunDisc.lookAt(view.position);

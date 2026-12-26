@@ -86,6 +86,54 @@
       sample.material.dispose();
       for (const [child, visible] of visibility) child.visible = visible;
       scene.background = background;
+
+      const skyDome = scene.getObjectByName("skyDome");
+      const sunDisc = scene.getObjectByName("sunDisc");
+      const skyVisibility = scene.children.map(child => [child, child.visible]);
+      const skyView = new THREE.PerspectiveCamera(20, 1, 0.1, 150);
+      const skyPixel = direction => {
+        skyView.position.copy(rendererState.view.position);
+        skyView.lookAt(skyView.position.clone().add(direction));
+        renderer.setRenderTarget(target);
+        renderer.render(scene, skyView);
+        renderer.readRenderTargetPixels(target, 64, 64, 1, 1, pixels);
+        return Array.from(pixels.slice(0, 3));
+      };
+      for (const [time, side, label] of [
+        [430000, -1, "before sunrise"], [470000, -1, "after sunrise"],
+        [1330000, 1, "before sunset"], [1370000, 1, "after sunset"]
+      ]) {
+        Date.now = () => time;
+        rendererState.render();
+        for (const [child] of skyVisibility) child.visible = child === skyDome;
+        const warm = skyPixel(new THREE.Vector3(side, 0.15, 0.5));
+        const opposite = skyPixel(new THREE.Vector3(-side, 0.15, -0.5));
+        const yellow = skyPixel(new THREE.Vector3(side, 0.02, 0.5));
+        assert(warm[0] - warm[2] > opposite[0] - opposite[2] + 30,
+          `${label} colors the horizon toward the sun red`);
+        assert(yellow[0] > yellow[2] + 30 && yellow[1] > warm[1],
+          `${label} has a yellow glow beneath the red sky`);
+        for (const [child, visible] of skyVisibility) child.visible = visible;
+      }
+      const sunPosition = time => {
+        Date.now = () => time;
+        rendererState.render();
+        return sunDisc.position.clone().sub(rendererState.view.position);
+      };
+      const morning = sunPosition(540000);
+      const noon = sunPosition(900000);
+      const noonColor = sunDisc.material.color.clone();
+      const evening = sunPosition(1260000);
+      assert(morning.x < 0 && evening.x > 0 && noon.y > morning.y && noon.y > evening.y,
+        "the sun arcs from the sunrise horizon over the sky to the sunset horizon");
+      sunPosition(450000);
+      assert(sunDisc.material.color.g < noonColor.g && sunDisc.material.color.b < noonColor.b,
+        "the sun turns warmer near the horizon");
+      Date.now = () => 0;
+      rendererState.render();
+      assert(!sunDisc.visible && skyDome.material.uniforms.twilight.value === 0,
+        "the sun and warm horizon glow disappear at midnight");
+
       Date.now = () => 0;
       rendererState.render();
 
