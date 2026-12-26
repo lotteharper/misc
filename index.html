@@ -257,6 +257,20 @@
       min-width: 90px; padding: 8px; color: white; background: #51483d;
       border: 1px solid #a79880; border-radius: 4px; cursor: pointer;
     }
+    #armorPreview { position: relative; width: 100px; height: 150px; margin: 8px 0; }
+    #armorPreview span { position: absolute; box-sizing: border-box; border: 1px solid #29211e; }
+    #armorPreview .head { left: 35px; top: 0; width: 30px; height: 30px; background: #e4bd96; }
+    #armorPreview .cap { left: 34px; top: 0; width: 32px; height: 10px; background: var(--cap); }
+    #armorPreview .body { left: 29px; top: 30px; width: 42px; height: 53px; background: var(--chestplate, #51759b); }
+    #armorPreview .arm { top: 30px; width: 14px; height: 48px; background: var(--chestplate, #51759b); }
+    #armorPreview .arm.left { left: 14px; }
+    #armorPreview .arm.right { right: 14px; }
+    #armorPreview .leg { top: 83px; width: 20px; height: 45px; background: var(--leggings, #394659); }
+    #armorPreview .leg.left { left: 29px; }
+    #armorPreview .leg.right { right: 29px; }
+    #armorPreview .boot { top: 111px; width: 20px; height: 17px; background: var(--boots); }
+    #armorPreview .boot.left { left: 29px; }
+    #armorPreview .boot.right { right: 29px; }
     #armorStatus { font-size: 13px; line-height: 1.4; }
     #heldItem {
       position: fixed; right: 5%; bottom: 90px; z-index: 3;
@@ -722,6 +736,12 @@
     <section class="craftingPanel" aria-label="Armor">
       <h3>Armor</h3>
       <p class="craftGuide">Select an armor item in the hotbar, then click its slot to equip it. Click an equipped slot to remove it.</p>
+      <div id="armorPreview" aria-hidden="true">
+        <span class="head"></span><span class="cap" hidden></span>
+        <span class="body"></span><span class="arm left"></span><span class="arm right"></span>
+        <span class="leg left"></span><span class="leg right"></span>
+        <span class="boot left" hidden></span><span class="boot right" hidden></span>
+      </div>
       <div id="armorGrid"></div>
       <p id="armorStatus" role="status" aria-live="polite"></p>
     </section>
@@ -2570,11 +2590,19 @@
 
     function renderArmor() {
       armorGrid.replaceChildren();
+      const preview = document.getElementById("armorPreview");
       let total = 0;
       const descriptions = [];
       ARMOR_PARTS.forEach((part, index) => {
         const item = armor[index];
         const protection = armorProtection(item?.type);
+        const color = item && ITEM_DEFINITIONS[item.type]?.color;
+        if (color) preview.style.setProperty(`--${part}`, color);
+        else preview.style.removeProperty(`--${part}`);
+        if (part === "cap" || part === "boots") {
+          preview.querySelectorAll(part === "cap" ? ".cap" : ".boot")
+            .forEach(element => { element.hidden = !color; });
+        }
         total += protection;
         const label = part[0].toUpperCase() + part.slice(1);
         descriptions.push(`${label}: ${item ? `${itemDisplayName(item.type)} (${protection}%)` : "empty"}`);
@@ -2616,6 +2644,7 @@
       armor[index] = matches ? { ...selected, count: 1 } : null;
       renderInventory();
       syncInventory();
+      sendPlayerPosition();
     }
 
     function renderChest() {
@@ -2858,7 +2887,8 @@
           z: camera.pos[2],
           yaw: camera.rot[1],
           pitch: camera.rot[0],
-          held: inventory[selectedSlot]?.type || null
+          held: inventory[selectedSlot]?.type || null,
+          armor: armor.map(item => item?.type || null)
         }
       }));
     }
