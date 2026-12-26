@@ -167,6 +167,28 @@ class ArrowDatabaseTests(unittest.TestCase):
         self.assertIsNone(async_to_sync(self.consumer.pick_up_arrow)(self.arrow_id))
         self.assertTrue(self.models.WorldArrow.objects.filter(arrow_id=self.arrow_id).exists())
 
+    def test_pickups_do_not_use_armor_slots(self):
+        from asgiref.sync import async_to_sync
+        arrow = self.models.WorldArrow.objects.create(
+            arrow_id=self.arrow_id, room="lobby", owner_id=self.player.player_id,
+            position=[1, 2.85, 3], direction=[0, 0, 1], landed=True,
+        )
+        drop = self.models.WorldDrop.objects.create(
+            room="lobby", item_type="apple", position=[1, 2.85, 3],
+        )
+        cap = {"type": "iron_cap", "color": "#cdb8a6", "count": 1}
+        self.player.inventory = [{"type": "stone", "color": "#777b82", "count": 64}] * 27 + [cap, None, None, None]
+        self.player.save()
+        pickup_arrow = async_to_sync(self.consumer.pick_up_arrow)
+        pickup_drop = async_to_sync(self.consumer.pick_up_drop)
+        self.assertIsNone(pickup_arrow(str(arrow.arrow_id)))
+        self.assertIsNone(pickup_drop(str(drop.drop_id)))
+        self.player.inventory[0] = None
+        self.player.inventory[1] = None
+        self.player.save()
+        self.assertEqual(pickup_arrow(str(arrow.arrow_id))[27], cap)
+        self.assertEqual(pickup_drop(str(drop.drop_id))[27], cap)
+
     def test_leaf_decay_claim_and_persistent_pickup(self):
         from asgiref.sync import async_to_sync
         decay = async_to_sync(self.consumer.decay_leaf)
