@@ -18,6 +18,10 @@ they look up or down. The consumer supplies names and orientation to both
 existing and joining players. Avatars swing their limbs while walking and show
 the selected item in their hand.
 
+Players push one another on contact and can pass in narrow passages. Sword hits
+knock players back farther with higher-tier materials; arrows also knock players
+back. Deploy the updated consumer with the client to relay pushes and knockback.
+
 The inventory's armor panel equips a cap, chestplate, leggings, and boots. Craft
 them from copper, iron, gold, or diamond ore, select a piece in the hotbar and
 click its armor slot (or drag it there). Click an occupied slot with a different

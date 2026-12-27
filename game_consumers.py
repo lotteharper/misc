@@ -389,6 +389,8 @@ class WorldConsumer(AsyncWebsocketConsumer):
             await self.receive_container_update(message)
         elif message_type == "combat":
             await self.receive_combat(message)
+        elif message_type == "push":
+            await self.receive_push(message)
         elif message_type == "arrow_spawn":
             await self.receive_arrow_spawn(message)
         elif message_type == "arrow_land":
@@ -472,20 +474,55 @@ class WorldConsumer(AsyncWebsocketConsumer):
     async def receive_combat(self, message):
         target = clean_arrow_id(message.get("target_id"))
         damage = message.get("damage")
+        knockback = self.clean_horizontal_impulse(message.get("knockback"), 8)
         if (target is None or target == self.player_id or
                 isinstance(damage, bool) or not isinstance(damage, (int, float)) or
                 not math.isfinite(damage) or not 0 < damage <= 20 or
+                ("knockback" in message and knockback is None) or
                 not await self.player_is_online(target)):
             return
-        await self.channel_layer.group_send(self.room_group, {
+        event = {
             "type": "targeted.damage", "target_id": target, "amount": damage,
-        })
+        }
+        if knockback is not None:
+            event["knockback"] = knockback
+        await self.channel_layer.group_send(self.room_group, event)
 
     async def targeted_damage(self, event):
         if not await self.connection_is_active():
             return
         if self.player_id == event["target_id"]:
-            await self.send_json({"type": "damage", "amount": event["amount"]})
+            message = {"type": "damage", "amount": event["amount"]}
+            if "knockback" in event:
+                message["knockback"] = event["knockback"]
+            await self.send_json(message)
+
+    @staticmethod
+    def clean_horizontal_impulse(value, maximum):
+        if (not isinstance(value, list) or len(value) != 2 or
+                any(isinstance(n, bool) or not isinstance(n, (int, float)) or
+                    abs(n) > maximum or not math.isfinite(n) for n in value) or
+                math.hypot(*value) > maximum):
+            return None
+        return [float(n) for n in value]
+
+    async def receive_push(self, message):
+        target = clean_arrow_id(message.get("target_id"))
+        displacement = self.clean_horizontal_impulse(message.get("displacement"), 0.35)
+        if (target is None or target == self.player_id or displacement is None or
+                not await self.player_is_online(target)):
+            return
+        await self.channel_layer.group_send(self.room_group, {
+            "type": "targeted.push", "target_id": target, "source_id": self.player_id,
+            "displacement": displacement,
+        })
+
+    async def targeted_push(self, event):
+        if await self.connection_is_active() and self.player_id == event["target_id"]:
+            await self.send_json({
+                "type": "push", "source_id": event["source_id"],
+                "displacement": event["displacement"],
+            })
 
     async def broadcast_arrow(self, message):
         await self.channel_layer.group_send(self.room_group, {

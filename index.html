@@ -1816,6 +1816,8 @@
     const keys = Object.create(null);
     const remotePlayers = new Map();
     const remotePlayerNames = new Map();
+    const lastPlayerPush = new Map();
+    const knockbackVelocity = [0, 0];
     const pendingWorldEdits = new Map();
     const arrows = [];
     const drops = [];
@@ -1839,7 +1841,7 @@
 
     function takeDamage(amount, protectedHit = false) {
       const now = performance.now();
-      if (now - lastDamageAt < 650 || playerHealth <= 0) return;
+      if (now - lastDamageAt < 650 || playerHealth <= 0) return false;
       lastDamageAt = now;
       if (protectedHit) amount *= 1 - armor.reduce((sum, item) =>
         sum + armorProtection(item?.type), 0) / 100;
@@ -1849,8 +1851,11 @@
         playerHealth = MAX_HEALTH;
         camera.pos = [0, terrainHeight(0, -10), -10];
         camera.velocityY = 0;
+        knockbackVelocity[0] = knockbackVelocity[1] = 0;
         showToast("You fainted and woke up at spawn.");
+        return false;
       }
+      return true;
     }
 
     function heal(amount) {
@@ -3079,6 +3084,7 @@
       }
       remotePlayers.clear();
       remotePlayerNames.clear();
+      lastPlayerPush.clear();
       for (let i = arrows.length - 1; i >= 0; i--) {
         if (arrows[i].networked) arrows.splice(i, 1);
       }
@@ -3558,6 +3564,7 @@
         return true;
       }
       let target = null;
+      let targetPosition = null;
       let best = 3.2;
       for (const [id, position] of remotePlayers) {
         const delta = [position.x - camera.pos[0], position.y + 0.9 -
@@ -3568,6 +3575,7 @@
         if (dot > 0.94 && distance < best) {
           best = distance;
           target = id;
+          targetPosition = position;
         }
       }
       if (target) {
@@ -3575,12 +3583,24 @@
           2 + (TOOL_TIERS[type] || 1);
         if (worldSocket?.readyState === WebSocket.OPEN) {
           worldSocket.send(JSON.stringify({
-            type: "combat", target_id: target, damage
+            type: "combat", target_id: target, damage,
+            knockback: combatKnockback(targetPosition.x - camera.pos[0],
+              targetPosition.z - camera.pos[2], type === "hand" ? 1.5 : 2 + TOOL_TIERS[type] * 0.8)
           }));
         }
         showToast(`Hit struck ${target}.`);
       }
       return true;
+    }
+
+    function combatKnockback(x, z, strength) {
+      const length = Math.hypot(x, z);
+      return length > 0 ? [x / length * strength, z / length * strength] : [0, 0];
+    }
+
+    function validHorizontalImpulse(value, maximum) {
+      return Array.isArray(value) && value.length === 2 &&
+        value.every(Number.isFinite) && Math.hypot(...value) <= maximum;
     }
 
     function newArrowId() {
@@ -3691,7 +3711,8 @@
             }
             if (target !== null) {
               if (worldSocket?.readyState === WebSocket.OPEN) {
-                worldSocket.send(JSON.stringify({ type: "combat", target_id: target, damage: 5 }));
+                worldSocket.send(JSON.stringify({ type: "combat", target_id: target, damage: 5,
+                  knockback: combatKnockback(arrow.velocity[0], arrow.velocity[2], 3) }));
                 showToast(`Arrow struck ${target}.`);
               } else {
                 showToast("Arrow hit, but the world connection is unavailable.");
@@ -4002,7 +4023,54 @@
       return false;
     }
 
-    function tryHorizontalMove(dx, dz) {
+    // Players use a smaller circular footprint so two can pass in a one-block corridor.
+    const PLAYER_SEPARATION = 0.4;
+
+    function overlappingPlayer(x, y, z, position) {
+      return position && y < position.y + PLAYER_HEIGHT && y + PLAYER_HEIGHT > position.y &&
+        Math.hypot(x - position.x, z - position.z) < PLAYER_SEPARATION - 1e-6;
+    }
+
+    function separatePlayers() {
+      for (const [id, position] of remotePlayers) {
+        if (!overlappingPlayer(...camera.pos, position)) continue;
+        const dx = camera.pos[0] - position.x;
+        const dz = camera.pos[2] - position.z;
+        const length = Math.hypot(dx, dz);
+        const sign = localPlayerId < id ? -1 : 1;
+        const directions = length > 1e-6
+          ? [[dx / length, dz / length], [sign, 0], [0, sign], [-sign, 0], [0, -sign]]
+          : [[sign, 0], [0, sign], [-sign, 0], [0, -sign]];
+        for (const [nx, nz] of directions) {
+          const x = position.x + nx * PLAYER_SEPARATION;
+          const z = position.z + nz * PLAYER_SEPARATION;
+          if (!findOverlappingBlock(x, camera.pos[1], z) &&
+              [...remotePlayers.values()].every(other => !overlappingPlayer(x, camera.pos[1], z, other))) {
+            camera.pos[0] = x;
+            camera.pos[2] = z;
+            break;
+          }
+        }
+        if (!overlappingPlayer(...camera.pos, position)) continue;
+        // When neither player can move a full diameter, let both make room.
+        for (const [nx, nz] of directions) {
+          const step = Math.min(0.2, PLAYER_SEPARATION - length);
+          const x = camera.pos[0] + nx * step;
+          const z = camera.pos[2] + nz * step;
+          if (Math.hypot(x - position.x, z - position.z) <= length + 1e-6 ||
+              findOverlappingBlock(x, camera.pos[1], z)) continue;
+          if ([...remotePlayers.entries()].some(([otherId, other]) => otherId !== id &&
+              overlappingPlayer(x, camera.pos[1], z, other) &&
+              Math.hypot(x - other.x, z - other.z) <
+                Math.hypot(camera.pos[0] - other.x, camera.pos[2] - other.z) - 1e-6)) continue;
+          camera.pos[0] = x;
+          camera.pos[2] = z;
+          break;
+        }
+      }
+    }
+
+    function tryHorizontalMove(dx, dz, pushPlayers = true) {
       const nextX = camera.pos[0] + dx;
       const nextZ = camera.pos[2] + dz;
       const support = playerSupportHeight(nextX, nextZ, camera.pos[1]);
@@ -4026,6 +4094,32 @@
 
       if (findOverlappingBlock(nextX, nextY, nextZ)) return;
 
+      for (const [id, position] of remotePlayers) {
+        if (!overlappingPlayer(nextX, nextY, nextZ, position)) continue;
+        const before = Math.hypot(camera.pos[0] - position.x, camera.pos[2] - position.z);
+        const after = Math.hypot(nextX - position.x, nextZ - position.z);
+        if (after >= before - 1e-6 && before < PLAYER_SEPARATION) continue;
+
+        if (pushPlayers && worldSocket?.readyState === WebSocket.OPEN &&
+            performance.now() - (lastPlayerPush.get(id) ?? -Infinity) >= 50) {
+          let nx = position.x - nextX;
+          let nz = position.z - nextZ;
+          let length = Math.hypot(nx, nz);
+          if (length < 1e-6) {
+            nx = dx;
+            nz = dz;
+            length = Math.hypot(nx, nz);
+          }
+          if (length > 0) {
+            const amount = Math.min(0.349, PLAYER_SEPARATION - after + 0.03);
+            worldSocket.send(JSON.stringify({ type: "push", target_id: id,
+              displacement: [nx / length * amount, nz / length * amount] }));
+            lastPlayerPush.set(id, performance.now());
+          }
+        }
+        return;
+      }
+
       camera.pos[0] = nextX;
       camera.pos[1] = nextY;
       camera.pos[2] = nextZ;
@@ -4033,6 +4127,16 @@
     }
 
     function updatePhysics(dt) {
+      separatePlayers();
+      const knockbackDistance = Math.hypot(...knockbackVelocity) * dt;
+      const knockbackSteps = Math.max(1, Math.ceil(knockbackDistance / 0.1));
+      for (let i = 0; i < knockbackSteps; i++) {
+        tryHorizontalMove(knockbackVelocity[0] * dt / knockbackSteps, 0);
+        tryHorizontalMove(0, knockbackVelocity[1] * dt / knockbackSteps);
+      }
+      const damping = Math.exp(-7 * dt);
+      knockbackVelocity[0] *= damping;
+      knockbackVelocity[1] *= damping;
       if (inventoryOpen || chestOpen) return;
 
       let forward = 0;
@@ -4066,8 +4170,11 @@
           Math.sin(yaw) * sideways
         ) * distance;
 
-        tryHorizontalMove(dx, 0);
-        tryHorizontalMove(0, dz);
+        const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.1));
+        for (let i = 0; i < steps; i++) {
+          tryHorizontalMove(dx / steps, 0);
+          tryHorizontalMove(0, dz / steps);
+        }
       }
 
       if (jumpRequested && camera.grounded) {
@@ -4632,11 +4739,31 @@
         if (message.type === "player_left") {
           remotePlayers.delete(message.player_id);
           remotePlayerNames.delete(message.player_id);
+          lastPlayerPush.delete(message.player_id);
           return;
         }
 
         if (message.type === "damage" && Number.isFinite(message.amount)) {
-          takeDamage(Math.max(0, Math.min(20, message.amount)), true);
+          if (takeDamage(Math.max(0, Math.min(20, message.amount)), true) &&
+              validHorizontalImpulse(message.knockback, 8)) {
+            knockbackVelocity[0] = message.knockback[0];
+            knockbackVelocity[1] = message.knockback[1];
+          }
+          return;
+        }
+
+        if (message.type === "push" && validHorizontalImpulse(message.displacement, 0.35)) {
+          const source = remotePlayers.get(message.source_id);
+          if (source && Math.abs(camera.pos[1] - source.y) < PLAYER_HEIGHT &&
+              Math.hypot(camera.pos[0] - source.x, camera.pos[2] - source.z) < 1.2) {
+            const [dx, dz] = message.displacement;
+            const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.1));
+            for (let i = 0; i < steps; i++) {
+              tryHorizontalMove(dx / steps, 0, false);
+              tryHorizontalMove(0, dz / steps, false);
+            }
+            sendPlayerPosition();
+          }
           return;
         }
 
