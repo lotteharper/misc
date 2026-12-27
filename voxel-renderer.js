@@ -44,11 +44,12 @@ function createVoxelRenderer() {
 
   const celestialGeometry = new THREE.CircleGeometry(5, 32);
   const sunDisc = new THREE.Mesh(celestialGeometry,
-    new THREE.MeshBasicMaterial({ color: 0xffe27a, toneMapped: false, depthWrite: false }));
+    new THREE.MeshBasicMaterial({ color: 0xffe27a, toneMapped: false, depthWrite: false, transparent: true }));
   const moonDisc = new THREE.Mesh(celestialGeometry,
-    new THREE.MeshBasicMaterial({ color: 0xdce6f5, toneMapped: false, depthWrite: false }));
+    new THREE.MeshBasicMaterial({ color: 0xdce6f5, toneMapped: false, depthWrite: false, transparent: true }));
   sunDisc.name = "sunDisc";
   moonDisc.name = "moonDisc";
+  sunDisc.renderOrder = moonDisc.renderOrder = -2;
   scene.add(sunDisc, moonDisc);
   const sunDayColor = new THREE.Color(0xffe27a);
   const sunHorizonColor = new THREE.Color(0xff773f);
@@ -108,6 +109,84 @@ function createVoxelRenderer() {
   skyDome.renderOrder = -1000;
   skyDome.frustumCulled = false;
   scene.add(skyDome);
+
+  // Keep the pattern stable between frames without affecting game randomness.
+  let skySeed = 123456;
+  const skyRandom = () => {
+    skySeed = (Math.imul(skySeed, 1664525) + 1013904223) >>> 0;
+    return skySeed / 4294967296;
+  };
+  const skyPoint = (radius, minY, maxY) => {
+    const y = minY + skyRandom() * (maxY - minY);
+    const azimuth = skyRandom() * Math.PI * 2;
+    const horizontal = Math.sqrt(1 - y * y);
+    return new THREE.Vector3(Math.cos(azimuth) * horizontal, y, Math.sin(azimuth) * horizontal)
+      .multiplyScalar(radius);
+  };
+  const starPositions = [];
+  const starSizes = [];
+  for (let i = 0; i < 240; i++) {
+    starPositions.push(...skyPoint(110, 0.02, 1).toArray());
+    starSizes.push(1.2 + skyRandom() * 2.2);
+  }
+  const starGeometry = new THREE.BufferGeometry();
+  starGeometry.setAttribute("position", new THREE.Float32BufferAttribute(starPositions, 3));
+  starGeometry.setAttribute("size", new THREE.Float32BufferAttribute(starSizes, 1));
+  const stars = new THREE.Points(starGeometry, new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, toneMapped: false,
+    uniforms: { opacity: { value: 0 }, pixelRatio: { value: renderer.getPixelRatio() } },
+    vertexShader: `
+      attribute float size;
+      uniform float pixelRatio;
+      void main() {
+        gl_PointSize = size * pixelRatio;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float opacity;
+      void main() {
+        gl_FragColor = vec4(0.94, 0.96, 1.0, opacity);
+        #include <colorspace_fragment>
+      }
+    `
+  }));
+  stars.name = "stars";
+  stars.renderOrder = -3;
+  stars.frustumCulled = false;
+  scene.add(stars);
+
+  const cloudVertices = [];
+  for (let i = 0; i < 28; i++) {
+    const center = skyPoint(90, 0.12, 0.96);
+    const normal = center.clone().normalize();
+    const right = new THREE.Vector3(0, 1, 0).cross(normal).normalize();
+    const up = normal.clone().cross(right).normalize();
+    const width = 5 + skyRandom() * 7;
+    const height = 2 + skyRandom() * 2;
+    const addStrip = (left, bottom, rightEdge, top) => {
+      const corner = (x, y) => center.clone().addScaledVector(right, x * width)
+        .addScaledVector(up, y * height).toArray();
+      const a = corner(left, bottom), b = corner(rightEdge, bottom);
+      const c = corner(rightEdge, top), d = corner(left, top);
+      cloudVertices.push(...a, ...b, ...c, ...a, ...c, ...d);
+    };
+    addStrip(-0.5, -0.5, 0.5, -0.15);
+    addStrip(-0.42, -0.15, 0.4, 0.2);
+    addStrip(-0.25, 0.2, 0.2, 0.5);
+  }
+  const cloudGeometry = new THREE.BufferGeometry();
+  cloudGeometry.setAttribute("position", new THREE.Float32BufferAttribute(cloudVertices, 3));
+  const clouds = new THREE.Mesh(cloudGeometry, new THREE.MeshBasicMaterial({
+    color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.85,
+    depthWrite: false, toneMapped: false
+  }));
+  clouds.name = "clouds";
+  clouds.renderOrder = -1;
+  clouds.frustumCulled = false;
+  scene.add(clouds);
+  const nightCloudColor = new THREE.Color(0x71819b);
+  const dayCloudColor = new THREE.Color(0xffffff);
 
   const torchLights = new Map();
   const terrainMaterial = new THREE.MeshLambertMaterial({
@@ -697,6 +776,11 @@ function createVoxelRenderer() {
     sunDisc.position.copy(view.position).add(skyDirection);
     moonDisc.position.copy(view.position).sub(skyDirection);
     skyDome.position.copy(view.position);
+    stars.position.copy(view.position);
+    stars.visible = Math.sin(angle) < 0;
+    stars.material.uniforms.opacity.value = Math.min(1, moonAmount * 3);
+    clouds.position.copy(view.position);
+    clouds.material.color.copy(nightCloudColor).lerp(dayCloudColor, twilight * (0.35 + daylight * 0.65));
     skyDome.material.uniforms.sunDirection.value.copy(skyDirection).normalize();
     skyDome.material.uniforms.daylight.value = twilight * (0.35 + daylight * 0.65);
     skyDome.material.uniforms.twilight.value =
