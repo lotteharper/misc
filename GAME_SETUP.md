@@ -33,6 +33,12 @@ avatars, using their ore's color. Equipped pieces are saved alongside the 27 inv
 remain supported. Deploy the updated consumer with the updated client so armor
 and selected items are accepted and synchronized.
 
+Hold Shift to crouch or Ctrl to crawl; on a controller hold the left stick
+button (L3) or right stick button (R3), respectively. Touch controls also have
+hold buttons for both. Crawling fits through one-block-high spaces. Players stay
+low after releasing a control until there is enough overhead clearance to rise.
+Deploy the updated consumer with the client to synchronize poses between players.
+
 Leaf decay runs near active players. Unsupported leaves disappear gradually and
 drop saplings and apples as they decay. An intact tree canopy yields at least
 three saplings and apples; drops fall from the leaves and remain on the ground

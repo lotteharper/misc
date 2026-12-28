@@ -104,6 +104,11 @@ def clean_position(value):
         if held is not None and (not isinstance(held, str) or held not in ITEM_TYPES):
             return None
         position["held"] = held
+    if "posture" in value:
+        posture = value["posture"]
+        if not isinstance(posture, str) or posture not in ("stand", "crouch", "crawl"):
+            return None
+        position["posture"] = posture
     if "armor" in value:
         armor = value["armor"]
         if not isinstance(armor, list) or len(armor) != len(ARMOR_PARTS):
