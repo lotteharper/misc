@@ -331,6 +331,23 @@ function createVoxelRenderer() {
         return;
       }
 
+      if (type === "ladder") {
+        const [dx, dz] = ladderDirection(block.color);
+        const centerX = x + 0.5 - dx * (0.5 - LADDER_THICKNESS);
+        const centerZ = z + 0.5 - dz * (0.5 - LADDER_THICKNESS);
+        const point = (u, v) => [centerX - dz * (u - 0.5), y + v,
+          centerZ + dx * (u - 0.5)];
+        for (const [left, right, bottom, top] of [
+          [0.08, 0.2, 0, 1], [0.8, 0.92, 0, 1],
+          [0.2, 0.8, 0.2, 0.3], [0.2, 0.8, 0.45, 0.55],
+          [0.2, 0.8, 0.7, 0.8]
+        ]) {
+          quad(arrays.terrain, [point(left, bottom), point(right, bottom),
+            point(right, top), point(left, top)], [dx, 0, dz], ITEM_DEFINITIONS.ladder.color);
+        }
+        return;
+      }
+
       if (isPartialBlock(type)) {
         const color = ITEM_DEFINITIONS[type.startsWith("wood_") ? "planks" : "stone"].color;
         for (const [index, box] of blockBoxes(block).entries()) {
