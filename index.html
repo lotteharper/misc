@@ -698,7 +698,7 @@
   {% include 'preload.html' %}
   <div id="connectionOverlay" role="status" aria-live="assertive">Connecting to game server...</div>
   <div class="hint">
-    WASD move · Space jump · Hold Shift crouch / Ctrl crawl · Controller: hold L3 crouch / R3 crawl · Right-click mine (hold) · Left-click place / open chests &amp; doors (or F) · E inventory
+    WASD move · Space jump · Hold Shift crouch / X crawl · Controller: hold L3 crouch / R3 crawl · Right-click mine (hold) · Left-click place / open chests &amp; doors (or F) · E inventory
     <span id="controllerStatus"> · Controller: not connected</span>
   </div>
 
@@ -4113,7 +4113,7 @@
 
     function updatePosture() {
       const active = !inventoryOpen && !chestOpen;
-      const crawl = active && (keys.ControlLeft || keys.ControlRight || touchCrawl || gamepadCrawl);
+      const crawl = active && (keys.KeyX || touchCrawl || gamepadCrawl);
       const crouch = active && (keys.ShiftLeft || keys.ShiftRight || touchCrouch || gamepadCrouch);
       const choices = crawl ? ["crawl"] : crouch ? ["crouch", "crawl"] : ["stand", "crouch", "crawl"];
       for (const posture of choices) {
@@ -4173,7 +4173,7 @@
       }
     }
 
-    function tryHorizontalMove(dx, dz, pushPlayers = true) {
+    function tryHorizontalMove(dx, dz, pushPlayers = true, preventFall = false) {
       const nextX = camera.pos[0] + dx;
       const nextZ = camera.pos[2] + dz;
       const support = playerSupportHeight(nextX, nextZ, camera.pos[1]);
@@ -4182,6 +4182,8 @@
 
       if (camera.grounded) {
         const rise = support - camera.pos[1];
+
+        if (preventFall && rise < -0.001) return;
 
         // Permit one-block steps with only a floating-point tolerance.
         if (rise > MAX_STEP_HEIGHT + 1e-9) return;
@@ -4263,7 +4265,8 @@
         sideways /= divisor;
 
         const yaw = camera.rot[1];
-        const distance = MOVE_SPEED * (playerInWater() ? 0.62 : 1) * dt;
+        const distance = MOVE_SPEED * (playerPosture === "crouch" ? 0.3 : 1) *
+          (playerInWater() ? 0.62 : 1) * dt;
 
         const dx = (
           Math.sin(yaw) * forward +
@@ -4277,8 +4280,8 @@
 
         const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.1));
         for (let i = 0; i < steps; i++) {
-          tryHorizontalMove(dx / steps, 0);
-          tryHorizontalMove(0, dz / steps);
+          tryHorizontalMove(dx / steps, 0, true, playerPosture === "crouch");
+          tryHorizontalMove(0, dz / steps, true, playerPosture === "crouch");
         }
         if (distance > 0) climbFactor = ladderClimbFactor(dx / distance, dz / distance);
       }
@@ -4432,8 +4435,7 @@
 
       if ([
         "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-        "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight",
-        "KeyW", "KeyA", "KeyS", "KeyD"
+        "ShiftLeft", "ShiftRight", "KeyX", "KeyW", "KeyA", "KeyS", "KeyD"
       ].includes(event.code)) {
         event.preventDefault();
       }
