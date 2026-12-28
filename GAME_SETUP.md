@@ -33,9 +33,10 @@ avatars, using their ore's color. Equipped pieces are saved alongside the 27 inv
 remain supported. Deploy the updated consumer with the updated client so armor
 and selected items are accepted and synchronized.
 
-Hold Shift to crouch or Ctrl to crawl; on a controller hold the left stick
+Hold Shift to crouch or X to crawl; on a controller hold the left stick
 button (L3) or right stick button (R3), respectively. Touch controls also have
-hold buttons for both. Crawling fits through one-block-high spaces. Players stay
+hold buttons for both. Crouching slows movement and prevents walking off edges;
+crawling fits through one-block-high spaces. Players stay
 low after releasing a control until there is enough overhead clearance to rise.
 Deploy the updated consumer with the client to synchronize poses between players.
 

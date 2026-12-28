@@ -34,15 +34,15 @@
       assert(findOverlappingBlock(0.5, 100, 1.5), "crouching cannot enter a one-block tunnel");
       document.dispatchEvent(new KeyboardEvent("keydown", { code: "ControlLeft" }));
       updatePosture();
-      assert(playerPosture === "crawl" && eyeHeight() === 0.45, "Ctrl takes priority and lowers the eye to the ground");
-      const moveKey = new KeyboardEvent("keydown", { code: "KeyW", ctrlKey: true, cancelable: true });
-      document.dispatchEvent(moveKey);
-      assert(moveKey.defaultPrevented, "Ctrl+W moves without triggering the browser shortcut");
-      document.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyW" }));
+      assert(playerPosture === "crouch", "Ctrl does not activate crawling");
+      document.dispatchEvent(new KeyboardEvent("keyup", { code: "ControlLeft" }));
+      document.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyX" }));
+      updatePosture();
+      assert(playerPosture === "crawl" && eyeHeight() === 0.45, "X takes priority and lowers the eye to the ground");
       assert(!findOverlappingBlock(0.5, 100, 1.5), "crawling fits a one-block tunnel");
       for (let i = 0; i < 10; i++) tryHorizontalMove(0, 0.1);
       assert(camera.pos[2] > 1.49, "crawling moves into the tunnel");
-      document.dispatchEvent(new KeyboardEvent("keyup", { code: "ControlLeft" }));
+      document.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyX" }));
       document.dispatchEvent(new KeyboardEvent("keyup", { code: "ShiftLeft" }));
       updatePosture();
       assert(playerPosture === "crawl", "releasing controls under a ceiling keeps the player crawling");
@@ -62,6 +62,51 @@
       assert(ladderClimbFactor(-1, 0) === 0, "a crawler cannot climb a ladder above their body");
       playerPosture = "crouch";
       assert(ladderClimbFactor(-1, 0) === 1, "a crouching player can reach a ladder overlapping their body");
+
+      for (let z = 30; z <= 32; z++) blockEdits.set(blockKey(30, 99, z), block(30, 99, z));
+      camera.pos = [30.5, 100, 30.5];
+      camera.rot = [0, Math.PI / 2];
+      camera.grounded = true;
+      camera.velocityY = 0;
+      keys.ShiftLeft = keys.KeyW = true;
+      for (let i = 0; i < 10; i++) updatePhysics(0.01);
+      assert(Math.abs(camera.pos[0] - 30.65) < 1e-8, "crouching reduces walking speed");
+      for (let i = 0; i < 100; i++) updatePhysics(0.01);
+      assert(camera.pos[0] > 31 && camera.pos[0] < 31.28 && camera.pos[1] === 100 && camera.grounded,
+        "crouching can overhang the edge without falling");
+      camera.rot[1] = 0;
+      keys.KeyD = true;
+      for (let i = 0; i < 70; i++) updatePhysics(0.01);
+      assert(camera.pos[2] > 31 && camera.pos[1] === 100 && camera.grounded,
+        "diagonal crouching slides along the edge");
+      camera.rot = [-1.4, -Math.PI / 2];
+      assert(raycast()?.hit.join(",") === "30,99,31",
+        "the player can look down at the block face while overhanging");
+      keys.KeyW = keys.KeyD = false;
+      keys.ShiftLeft = false;
+      camera.rot = [0, Math.PI / 2];
+      keys.KeyW = true;
+      for (let i = 0; i < 10; i++) updatePhysics(0.01);
+      assert(camera.pos[1] < 100 && !camera.grounded, "walking normally can leave the edge");
+      keys.KeyW = false;
+
+      blockEdits.set(blockKey(35, 100, 35),
+        { x: 35, y: 100, z: 35, type: "stone_slab", color: ITEM_DEFINITIONS.stone_slab.color });
+      blockEdits.set(blockKey(36, 99, 35), block(36, 99, 35));
+      camera.pos = [35.5, 100.5, 35.5];
+      camera.grounded = true;
+      camera.velocityY = 0;
+      keys.ShiftLeft = keys.KeyW = true;
+      for (let i = 0; i < 100; i++) updatePhysics(0.01);
+      assert(camera.pos[0] > 36 && camera.pos[0] < 36.28 && camera.pos[1] === 100.5,
+        "crouching also holds the edge of a slab above a lower block");
+      jumpRequested = true;
+      updatePhysics(0.01);
+      assert(!camera.grounded && camera.velocityY > 0, "crouching can still jump at an edge");
+      const airborneX = camera.pos[0];
+      for (let i = 0; i < 10; i++) updatePhysics(0.01);
+      assert(camera.pos[0] > airborneX, "edge protection does not restrict airborne movement");
+      keys.ShiftLeft = keys.KeyW = false;
       camera.pos = [0.5, 100, 2.6];
       playerPosture = "stand";
 
