@@ -213,6 +213,44 @@ class WorldConsumerTests(unittest.IsolatedAsyncioTestCase):
         await self.consumer.receive_combat({"target_id": TARGET_ID, "damage": 5})
         self.consumer.channel_layer.group_send.assert_not_awaited()
 
+    async def test_combat_knockback_is_targeted_and_bounded(self):
+        self.consumer.player_is_online = AsyncMock(return_value=True)
+        await self.consumer.receive_combat({
+            "target_id": TARGET_ID, "damage": 5, "knockback": [3, 4],
+        })
+        event = self.consumer.channel_layer.group_send.await_args.args[1]
+        self.assertEqual(event["knockback"], [3, 4])
+        self.consumer.player_id = TARGET_ID
+        await self.consumer.targeted_damage(event)
+        self.consumer.send_json.assert_awaited_once_with({
+            "type": "damage", "amount": 5, "knockback": [3, 4],
+        })
+        self.consumer.channel_layer.group_send.reset_mock()
+        for value in ([9, 0], [10**400, 0], [float("nan"), 0], [True, 0], [1], "invalid"):
+            await self.consumer.receive_combat({
+                "target_id": PLAYER_ID, "damage": 5, "knockback": value,
+            })
+        self.consumer.channel_layer.group_send.assert_not_awaited()
+
+    async def test_push_is_targeted_and_bounded(self):
+        self.consumer.player_is_online = AsyncMock(return_value=True)
+        await self.consumer.receive(json.dumps({
+            "type": "push", "target_id": TARGET_ID, "displacement": [0.2, 0.1],
+        }))
+        event = self.consumer.channel_layer.group_send.await_args.args[1]
+        await self.consumer.targeted_push(event)
+        self.consumer.send_json.assert_not_awaited()
+        self.consumer.player_id = TARGET_ID
+        await self.consumer.targeted_push(event)
+        self.consumer.send_json.assert_awaited_once_with({
+            "type": "push", "source_id": PLAYER_ID, "displacement": [0.2, 0.1],
+        })
+        self.consumer.channel_layer.group_send.reset_mock()
+        for value in ([0.35, 0.35], [float("inf"), 0], [False, 0], None):
+            await self.consumer.receive_push({"target_id": PLAYER_ID, "displacement": value})
+        await self.consumer.receive_push({"target_id": TARGET_ID, "displacement": [0.1, 0]})
+        self.consumer.channel_layer.group_send.assert_not_awaited()
+
     async def test_base_rejects_all_edits(self):
         self.consumer.persist_world_edit = AsyncMock()
         for y in (-25, -24):
