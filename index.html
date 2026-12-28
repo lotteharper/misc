@@ -954,6 +954,7 @@
     const EYE_HEIGHT = 1.6;
 
     const MOVE_SPEED = 5;
+    const LADDER_CLIMB_SPEED = 4;
     const GRAVITY = 18;
     const JUMP_SPEED = 7;
     const MAX_STEP_HEIGHT = 1.0;
@@ -988,6 +989,7 @@
       stone_axe:     { name: "Stone Axe",     color: "#687b91" },
       door:          { name: "Door",          color: "#9a6836" },
       fence:         { name: "Fence",         color: "#a97843" },
+      ladder:        { name: "Ladder",        color: "#b7856e" },
       coal:          { name: "Coal",           color: "#252525" },
       torch:         { name: "Torch",          color: "#ffb52e", light: 1 },
       water:         { name: "Water",          color: "#1877d2" },
@@ -1215,6 +1217,12 @@
         output: { type: "fence", count: 3 }
       },
       {
+        id: "ladder",
+        label: "3 Ladders",
+        ingredients: { sticks: 7 },
+        output: { type: "ladder", count: 3 }
+      },
+      {
         id: "torch",
         label: "4 Torches",
         ingredients: { sticks: 1, coal: 1 },
@@ -1234,6 +1242,7 @@
       // Placed doors carry their state in the color (see door section).
       if (DOOR_COLOR_PATTERN.test(normalized)) return "door";
       if (TORCH_COLOR_PATTERN.test(normalized)) return "torch";
+      if (LADDER_COLOR_PATTERN.test(normalized)) return "ladder";
       if (/^#b9825[0-3]$/.test(normalized)) return "wood_stairs";
       if (/^#777b9[0-3]$/.test(normalized)) return "stone_stairs";
 
@@ -1271,6 +1280,12 @@
     const DOOR_COLOR_PATTERN = /^#9a68[45][0-9a-f]$/;
     const TORCH_COLOR_PATTERN = /^#ffb52[0-3]$/;
     const TORCH_DIRECTIONS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const LADDER_COLOR_PATTERN = /^#b7856[0-3]$/;
+    const LADDER_THICKNESS = 0.125;
+
+    function ladderDirection(color) {
+      return LADDER_COLOR_PATTERN.test(color) ? TORCH_DIRECTIONS[Number(color[6])] : TORCH_DIRECTIONS[0];
+    }
 
     function torchDirection(color) {
       return TORCH_COLOR_PATTERN.test(color) ? TORCH_DIRECTIONS[Number(color[6])] : null;
@@ -1353,6 +1368,16 @@
     function blockBounds(block) {
       if (block.type === "door" && doorStateFromColor(block.color)) {
         return doorBounds(block);
+      }
+
+      if (blockType(block) === "ladder") {
+        const [dx, dz] = ladderDirection(block.color);
+        return {
+          minX: block.x + (dx === -1 ? 1 - LADDER_THICKNESS : 0),
+          maxX: block.x + (dx === 1 ? LADDER_THICKNESS : 1),
+          minZ: block.z + (dz === -1 ? 1 - LADDER_THICKNESS : 0),
+          maxZ: block.z + (dz === 1 ? LADDER_THICKNESS : 1)
+        };
       }
 
       if (block.type === "fence" || block.type === "torch") {
@@ -1745,7 +1770,7 @@
 
     function isCollidableBlock(block) {
       return block !== null && ![
-        "water", "torch", "grass", "flower_red", "flower_yellow",
+        "water", "torch", "ladder", "grass", "flower_red", "flower_yellow",
         "flower_blue", "crop", "sapling"
       ].includes(blockType(block));
     }
@@ -1755,6 +1780,7 @@
       return type === "door" ||
         type === "fence" ||
         type === "torch" ||
+        type === "ladder" ||
         type === "water" ||
         type === "grass" ||
         type === "crop" ||
@@ -3241,7 +3267,8 @@
 
         if (
           cellBlock &&
-          (!(cellBlock.type === "door" || isPartialBlock(blockType(cellBlock))) ||
+          (!(cellBlock.type === "door" || blockType(cellBlock) === "ladder" ||
+             isPartialBlock(blockType(cellBlock))) ||
             blockBoxes(cellBlock).some(box => rayHitsBox(origin, direction, box, maxDistance)))
         ) {
           return { hit: [...cell], previous };
@@ -3860,6 +3887,15 @@
       if (y <= WORLD_MIN_Y) return;
       if (isSolid(x, y, z) && blockType(getBlock(x, y, z)) !== "water") return;
       if (type === "door" && isSolid(x, y + 1, z)) return;
+      if (type === "ladder") {
+        const [hx, hy, hz] = result.hit;
+        const dx = x - hx, dz = z - hz;
+        if (y !== hy || Math.abs(dx) + Math.abs(dz) !== 1 ||
+            !(isOpaqueCube(hx, hy, hz) || isPartialBlock(blockType(hit)))) {
+          showToast("Place ladders against the side of a solid block.");
+          return;
+        }
+      }
 
       if (type === "seeds") {
         if (y <= WORLD_MIN_Y || !cropHasWater(x, y, z)) {
@@ -3885,6 +3921,11 @@
         bounds = doorBounds({ x, y, z, color, type });
       } else if (type === "torch") {
         color = torchColorForFace(result.hit, [x, y, z]);
+        bounds = blockBounds({ x, y, z, color, type });
+      } else if (type === "ladder") {
+        const direction = TORCH_DIRECTIONS.findIndex(([dx, dz]) =>
+          x - result.hit[0] === dx && z - result.hit[2] === dz);
+        color = `#b7856${direction}`;
         bounds = blockBounds({ x, y, z, color, type });
       } else if (type === "fence") {
         bounds = blockBounds({ x, y, z, color, type });
@@ -4023,6 +4064,28 @@
       return false;
     }
 
+    function ladderClimbFactor(dx, dz) {
+      const minX = Math.floor(camera.pos[0] - PLAYER_HALF_WIDTH);
+      const maxX = Math.floor(camera.pos[0] + PLAYER_HALF_WIDTH);
+      const minZ = Math.floor(camera.pos[2] - PLAYER_HALF_WIDTH);
+      const maxZ = Math.floor(camera.pos[2] + PLAYER_HALF_WIDTH);
+      const minY = Math.floor(camera.pos[1] + 1e-6);
+      const maxY = Math.floor(camera.pos[1] + PLAYER_HEIGHT - 1e-6);
+      let factor = 0;
+      for (let x = minX; x <= maxX; x++) {
+        for (let y = minY; y <= maxY; y++) {
+          for (let z = minZ; z <= maxZ; z++) {
+            const block = getBlock(x, y, z);
+            if (blockType(block) !== "ladder" ||
+                !playerOverlapsBlock(...camera.pos, block)) continue;
+            const [outX, outZ] = ladderDirection(block.color);
+            factor = Math.max(factor, -(dx * outX + dz * outZ));
+          }
+        }
+      }
+      return factor;
+    }
+
     // Players use a smaller circular footprint so two can pass in a one-block corridor.
     const PLAYER_SEPARATION = 0.4;
 
@@ -4151,6 +4214,7 @@
       sideways += gamepadMoveX + touchMoveX;
 
       const inputLength = Math.hypot(forward, sideways);
+      let climbFactor = 0;
 
       if (inputLength > 0) {
         const divisor = Math.max(1, inputLength);
@@ -4175,6 +4239,7 @@
           tryHorizontalMove(dx / steps, 0);
           tryHorizontalMove(0, dz / steps);
         }
+        if (distance > 0) climbFactor = ladderClimbFactor(dx / distance, dz / distance);
       }
 
       if (jumpRequested && camera.grounded) {
@@ -4184,7 +4249,13 @@
       jumpRequested = false;
 
       const previousFeet = camera.pos[1];
-      camera.velocityY -= GRAVITY * dt;
+      if (climbFactor > 0) {
+        camera.velocityY = LADDER_CLIMB_SPEED * climbFactor;
+      } else {
+        if (camera.climbingLadder && camera.velocityY > 0) camera.velocityY = 0;
+        camera.velocityY -= GRAVITY * dt;
+      }
+      camera.climbingLadder = climbFactor > 0;
       camera.pos[1] += camera.velocityY * dt;
       camera.grounded = false;
 

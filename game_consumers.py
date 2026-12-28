@@ -35,7 +35,7 @@ ITEM_TYPES = {
     "wood_pickaxe", "stone_pickaxe", "iron_pickaxe",
     "gold_pickaxe", "crystal_pickaxe",
     "wood_axe", "stone_axe", "iron_axe", "gold_axe", "crystal_axe",
-    "door", "fence", "chest", "furnace", "bow", "arrows",
+    "door", "fence", "ladder", "chest", "furnace", "bow", "arrows",
     "copper_ore", "diamond_ore", "copper_pickaxe", "diamond_pickaxe",
     "torch", "water", "bucket", "water_bucket", "grass", "seeds",
     "sapling", "apple", "wheat", "bread", "crop", "flower_red", "flower_yellow",

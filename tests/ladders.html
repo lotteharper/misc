@@ -1,0 +1,162 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Ladder tests</title>
+<pre id="result">Running...</pre>
+<iframe id="game" src="../index.html" width="320" height="240"></iframe>
+<script>
+  function runTests() {
+    const failures = [];
+    const assert = (condition, message) => { if (!condition) failures.push(message); };
+    hasLoadedServerState = false;
+    inventoryOpen = false;
+    chestOpen = false;
+    const y = 100;
+    const set = (x, y, z, type, color = ITEM_DEFINITIONS[type].color) =>
+      blockEdits.set(blockKey(x, y, z), { x, y, z, type, color });
+
+    inventory.fill(null);
+    inventory[0] = { type: "sticks", color: ITEM_DEFINITIONS.sticks.color, count: 7 };
+    craftRecipe(CRAFTING_RECIPES.find(recipe => recipe.id === "ladder"));
+    assert(countInventoryItem("ladder") === 3 && countInventoryItem("sticks") === 0,
+      "ladders craft from sticks");
+
+    for (const [index, [dx, dz]] of TORCH_DIRECTIONS.entries()) {
+      const hx = 200 + index * 16, hz = 200, x = hx + dx, z = hz + dz;
+      for (let height = 0; height < 5; height++) {
+        set(hx, y + height, hz, "stone");
+        set(x, y + height, z, "ladder", `#b7856${index}`);
+      }
+      set(x, y - 1, z, "stone");
+      blockEdits.set(blockKey(x, y, z), null);
+      inventory.fill(null);
+      inventory[0] = { type: "ladder", color: ITEM_DEFINITIONS.ladder.color, count: 2 };
+      selectedSlot = 0;
+      camera.pos = [x + 0.5 + dx * 2, y - 1.1, z + 0.5 + dz * 2];
+      camera.rot = [0, Math.atan2(-dx, -dz)];
+      lastSuccessfulPlacementAt = -Infinity;
+      assert(JSON.stringify(raycast()?.hit) === JSON.stringify([hx, y, hz]),
+        `crosshair hits wall on side ${index}`);
+      placeBlock();
+      const block = getBlock(x, y, z);
+      assert(block?.color === `#b7856${index}` && inventory[0].count === 1,
+        `placement saves orientation ${index}`);
+      assert(itemTypeFromColor(block.color) === "ladder", `orientation ${index} reloads`);
+      assert(!isCollidableBlock(block) && !isOpaqueCube(x, y, z),
+        `ladder ${index} is non-solid and does not hide neighboring faces`);
+      const bounds = blockBounds(block);
+      assert(dx === 1 ? bounds.minX === x : dx === -1 ? bounds.maxX === x + 1 :
+        dz === 1 ? bounds.minZ === z : bounds.maxZ === z + 1,
+      `ladder ${index} is flush with its support`);
+      assert(JSON.stringify(raycast()?.hit) === JSON.stringify([x, y, z]),
+        `ladder ${index} can be targeted`);
+
+      camera.pos = [x + 0.5 - dx * 0.1, y, z + 0.5 - dz * 0.1];
+      camera.grounded = true;
+      camera.velocityY = 0;
+      camera.climbingLadder = false;
+      keys.KeyW = true;
+      for (let i = 0; i < 10; i++) updatePhysics(0.01);
+      keys.KeyW = false;
+      assert(Math.abs(camera.pos[1] - y - LADDER_CLIMB_SPEED * 0.1) < 1e-6,
+        `walking against ladder ${index} climbs at the specified speed`);
+      const climbed = camera.pos[1];
+      updatePhysics(0.01);
+      assert(camera.pos[1] < climbed, `releasing movement stops climbing ${index}`);
+      camera.rot[1] += Math.PI;
+      keys.KeyW = true;
+      updatePhysics(0.01);
+      keys.KeyW = false;
+      assert(camera.pos[1] < climbed, `walking away does not climb ${index}`);
+
+      camera.pos = [x + 0.5 - dx * 0.1, y, z + 0.5 - dz * 0.1];
+      camera.rot[1] = Math.atan2(-dx, -dz);
+      camera.grounded = true;
+      camera.velocityY = 0;
+      camera.climbingLadder = false;
+      keys.KeyW = true;
+      let reachedTop = false;
+      for (let i = 0; i < 250; i++) {
+        updatePhysics(0.01);
+        if (camera.grounded && camera.pos[1] >= y + 5 &&
+            Math.floor(camera.pos[0]) === hx && Math.floor(camera.pos[2]) === hz) {
+          reachedTop = true;
+          break;
+        }
+      }
+      keys.KeyW = false;
+      assert(reachedTop, `ladder ${index} can be climbed onto the top of the wall`);
+
+      camera.pos = [x + 0.5, y, z + 0.5];
+      for (let i = 0; i < 80; i++) rendererState.render();
+      const chunk = rendererState.chunks.get(`${Math.floor(x / 8)},${Math.floor(z / 8)}`);
+      const mesh = chunk.meshes.find(item => !item.material.emissive.getHex());
+      const positions = mesh.geometry.attributes.position.array;
+      let rendered = false;
+      const plane = dx ? x + (dx === 1 ? LADDER_THICKNESS : 1 - LADDER_THICKNESS) :
+        z + (dz === 1 ? LADDER_THICKNESS : 1 - LADDER_THICKNESS);
+      for (let i = 0; i < positions.length; i += 3) {
+        if (Math.abs((dx ? positions[i] : positions[i + 2]) - plane) < 1e-5 &&
+            positions[i] >= x && positions[i] <= x + 1 &&
+            positions[i + 1] >= y && positions[i + 1] <= y + 1 &&
+            positions[i + 2] >= z && positions[i + 2] <= z + 1) rendered = true;
+      }
+      assert(rendered, `ladder ${index} renders against its wall`);
+
+      camera.pos = [x + 0.5 + dx * 2, y - 1.1, z + 0.5 + dz * 2];
+      camera.rot = [0, Math.atan2(-dx, -dz)];
+      miningSources.add("test");
+      miningTargetKey = null;
+      updateMining(1000);
+      updateMining(3000);
+      stopMining();
+      assert(!getBlock(x, y, z) && countInventoryItem("ladder") === 2,
+        `ladder ${index} mines back into an item`);
+    }
+
+    set(201, y, 200, "ladder", "#b78560");
+    set(201, y + 2, 200, "stone");
+    camera.pos = [201.4, y, 200.5];
+    camera.rot = [0, -Math.PI / 2];
+    camera.grounded = true;
+    camera.velocityY = 0;
+    camera.climbingLadder = false;
+    keys.KeyW = true;
+    for (let i = 0; i < 50; i++) updatePhysics(0.01);
+    keys.KeyW = false;
+    assert(Math.abs(camera.pos[1] + PLAYER_HEIGHT - (y + 2)) < 1e-6,
+      "climbing stops at a solid ceiling");
+
+    const hx = 300, hz = 300;
+    set(hx, y, hz, "stone");
+    const originalRaycast = raycast;
+    for (const dy of [-1, 1]) {
+      inventory.fill(null);
+      inventory[0] = { type: "ladder", color: ITEM_DEFINITIONS.ladder.color, count: 1 };
+      selectedSlot = 0;
+      camera.pos = [310, y, 310];
+      raycast = () => ({ hit: [hx, y, hz], previous: [hx, y + dy, hz] });
+      lastSuccessfulPlacementAt = -Infinity;
+      placeBlock();
+      assert(!getBlock(hx, y + dy, hz) && inventory[0]?.count === 1,
+        `placement on ${dy > 0 ? "top" : "bottom"} is rejected`);
+    }
+    set(hx, y, hz, "wood_slab");
+    raycast = () => ({ hit: [hx, y, hz], previous: [hx + 1, y, hz] });
+    lastSuccessfulPlacementAt = -Infinity;
+    placeBlock();
+    assert(getBlock(hx + 1, y, hz)?.type === "ladder",
+      "ladders can attach to the side of a slab");
+    raycast = originalRaycast;
+
+    return failures;
+  }
+  document.getElementById("game").addEventListener("load", event => {
+    const result = document.getElementById("result");
+    try {
+      const failures = event.target.contentWindow.eval(`(${runTests.toString()})()`);
+      result.textContent = failures.length ? `FAIL\n${failures.join("\n")}` : "PASS";
+    } catch (error) {
+      result.textContent = `FAIL\n${error.stack}`;
+    }
+  });
+</script>
