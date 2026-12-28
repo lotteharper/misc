@@ -12,7 +12,7 @@
     chestOpen = false;
 
     for (const [material, ingredient] of [["wood", "planks"], ["stone", "stone"]]) {
-      for (const shape of ["slab", "stairs"]) {
+      for (const shape of ["slab", "stairs", "slanted_slab"]) {
         const type = `${material}_${shape}`;
         const recipe = CRAFTING_RECIPES.find(item => item.id === type);
         inventory.fill(null);
@@ -30,7 +30,7 @@
       const color = shapeColor(type, facing);
       blockEdits.set(blockKey(x, y, z), { x, y, z, type, color });
     };
-    const shapeColor = (type, facing) => type.endsWith("_stairs")
+    const shapeColor = (type, facing) => type.endsWith("_stairs") || isSlantedSlab(type)
       ? ITEM_DEFINITIONS[type].color.slice(0, -1) + facing
       : ITEM_DEFINITIONS[type].color;
     for (const type of ["wood_slab", "stone_slab", "wood_stairs", "stone_stairs"]) {
@@ -171,6 +171,177 @@
       stopMining();
     }
     raycast = originalRaycast;
+
+    for (const type of ["wood_slanted_slab", "stone_slanted_slab"]) {
+      for (const [facing, yaw] of [[0, Math.PI], [1, Math.PI / 2], [2, 0], [3, -Math.PI / 2]]) {
+        const [dx, dz] = STAIR_DIRECTIONS[facing];
+        const x = 240 + facing * 10, z = 240;
+        const centerX = x + 0.5, centerZ = z + 0.5;
+        inventory.fill(null);
+        inventory[0] = { type, color: ITEM_DEFINITIONS[type].color, count: 1 };
+        selectedSlot = 0;
+        camera.pos = [centerX - dx * 3, y, centerZ - dz * 3];
+        camera.rot = [0, yaw];
+        raycast = () => ({ hit: [x, y - 1, z], previous: [x, y, z] });
+        blockEdits.set(blockKey(x, y, z), null);
+        lastSuccessfulPlacementAt = -Infinity;
+        placeBlock();
+        const block = getBlock(x, y, z);
+        assert(block?.color === shapeColor(type, facing), `${type} placement faces ${facing}`);
+        const reloaded = { x, y, z, color: block.color, type: itemTypeFromColor(block.color) };
+        assert(reloaded.type === type, `${type} ${facing} reloads`);
+        blockEdits.set(blockKey(x, y, z), reloaded);
+        assert(Math.abs(columnSupportHeight(centerX - dx * 0.25, centerZ - dz * 0.25, y) - y - 0.25) < 1e-8 &&
+          Math.abs(columnSupportHeight(centerX + dx * 0.25, centerZ + dz * 0.25, y) - y - 0.75) < 1e-8,
+          `${type} ${facing} has continuous support`);
+        assert(!rayHitsBlock([centerX - dx * 0.25, y + 0.75, centerZ - dz * 0.25],
+          [0, 1, 0], reloaded, 0.1) &&
+          rayHitsBlock([centerX - dx * 0.25, y + 0.75, centerZ - dz * 0.25],
+            [0, -1, 0], reloaded, 1),
+          `${type} ${facing} raycast matches the slope`);
+        assert(!playerOverlapsBlock(centerX - dx * 0.25, y + 0.9, centerZ - dz * 0.25, reloaded) &&
+          playerOverlapsBlock(centerX + dx * 0.25, y + 0.2, centerZ + dz * 0.25, reloaded),
+          `${type} ${facing} collision matches the slope`);
+        assert(!isOpaqueCube(x, y, z), `${type} ${facing} does not hide neighboring faces`);
+        assert(Math.abs(dropGroundPosition(x, y + 1, z)[1] - (y + 0.825)) < 1e-8,
+          `${type} ${facing} supports drops`);
+
+        for (let i = -2; i <= 2; i++) {
+          const gx = x + dx * i, gz = z + dz * i;
+          blockEdits.set(blockKey(gx, y - 1, gz), {
+            x: gx, y: y - 1, z: gz, type: "stone", color: ITEM_DEFINITIONS.stone.color
+          });
+        }
+        blockEdits.set(blockKey(x + dx, y, z + dz), {
+          x: x + dx, y, z: z + dz, type: "stone", color: ITEM_DEFINITIONS.stone.color
+        });
+        camera.pos = [centerX - dx * 1.5, y, centerZ - dz * 1.5];
+        camera.grounded = true;
+        for (let i = 0; i < 250; i++) tryHorizontalMove(dx * 0.01, dz * 0.01);
+        assert(Math.abs(camera.pos[0] - (centerX + dx)) < 1e-7 &&
+          Math.abs(camera.pos[2] - (centerZ + dz)) < 1e-7 &&
+          Math.abs(camera.pos[1] - (y + 1)) < 1e-7,
+          `${type} ${facing} walks up at full speed`);
+        for (let i = 0; i < 250; i++) tryHorizontalMove(-dx * 0.01, -dz * 0.01);
+        assert(Math.abs(camera.pos[0] - (centerX - dx * 1.5)) < 1e-7 &&
+          Math.abs(camera.pos[2] - (centerZ - dz * 1.5)) < 1e-7 &&
+          Math.abs(camera.pos[1] - y) < 1e-7 && camera.grounded,
+          `${type} ${facing} walks down at full speed`);
+        camera.rot = [0, yaw];
+        camera.velocityY = 0;
+        keys.KeyW = true;
+        for (let i = 0; i < 50; i++) updatePhysics(0.01);
+        keys.KeyW = false;
+        assert(Math.abs(camera.pos[0] - (centerX + dx)) < 1e-7 &&
+          Math.abs(camera.pos[2] - (centerZ + dz)) < 1e-7 &&
+          Math.abs(camera.pos[1] - (y + 1)) < 1e-7,
+          `${type} ${facing} physics walks up at full speed`);
+        raycast = () => ({ hit: [x, y, z], previous: [x - dx, y, z - dz] });
+        miningSources.add("test");
+        miningTargetKey = null;
+        updateMining(1000);
+        updateMining(3000);
+        assert(!getBlock(x, y, z) && countInventoryItem(type) === 1,
+          `${type} ${facing} mines back into an item`);
+        stopMining();
+      }
+    }
+    raycast = originalRaycast;
+
+    for (let facing = 0; facing < 4; facing++) {
+      for (const turn of [1, 3]) {
+        const x = 300 + facing * 10, z = 300 + turn * 10;
+        const [dx, dz] = STAIR_DIRECTIONS[facing];
+        const [sx, sz] = STAIR_DIRECTIONS[(facing + turn) % 4];
+        set(x, z, "wood_slanted_slab", facing);
+        set(x + dx, z + dz, "stone_slanted_slab", (facing + turn) % 4);
+        const block = getBlock(x, y, z);
+        const point = (a, b) => [x + 0.5 + dx * (a - 0.5) + sx * (b - 0.5),
+          z + 0.5 + dz * (a - 0.5) + sz * (b - 0.5)];
+        assert(slantedSlabDirections(block).length === 2, `corner ${facing}/${turn} forms`);
+        for (const [a, b] of [[0.2, 0.8], [0.8, 0.2], [0.8, 0.8]]) {
+          const [px, pz] = point(a, b);
+          assert(Math.abs(columnSupportHeight(px, pz, y) - y - Math.min(a, b)) < 1e-8,
+            `corner ${facing}/${turn} has two sloping sides`);
+        }
+        const [edgeX, edgeZ] = point(1, 0.4);
+        assert(Math.abs(slantedSlabHeight(block, edgeX, edgeZ) -
+          slantedSlabHeight(getBlock(x + dx, y, z + dz), edgeX, edgeZ)) < 1e-8,
+          `corner ${facing}/${turn} is flush with neighboring ramp`);
+        const [px, pz] = point(0.2, 0.8);
+        assert(!rayHitsBlock([px, y + 0.5, pz], [0, 1, 0], block, 0.1) &&
+          rayHitsBlock([px, y + 0.5, pz], [0, -1, 0], block, 1),
+          `corner ${facing}/${turn} raycast respects both cuts`);
+        for (const [walkX, walkZ, alongA, alongB] of [[dx, dz, 0.25, 0.65], [sx, sz, 0.65, 0.25]]) {
+          const [startX, startZ] = point(alongA, alongB);
+          camera.pos = [startX, playerSupportHeight(startX, startZ, y), startZ];
+          camera.grounded = true;
+          const startY = camera.pos[1];
+          for (let i = 0; i < 20; i++) tryHorizontalMove(walkX * 0.01, walkZ * 0.01);
+          assert(Math.abs(camera.pos[1] - startY - 0.2) < 1e-7,
+            `corner ${facing}/${turn} walks smoothly up both slopes`);
+          for (let i = 0; i < 20; i++) tryHorizontalMove(-walkX * 0.01, -walkZ * 0.01);
+          assert(Math.abs(camera.pos[1] - startY) < 1e-7 && camera.grounded,
+            `corner ${facing}/${turn} walks smoothly down both slopes`);
+        }
+        set(x - sx, z - sz, "stone_slanted_slab", facing);
+        assert(slantedSlabDirections(block).length === 1,
+          `continuous ramp row ${facing}/${turn} stays straight`);
+      }
+    }
+
+    set(400, 400, "wood_slanted_slab", 1);
+    arrows.length = 0;
+    arrows.push({ position: [399.95, y + 0.75, 400.5], velocity: [2, 0, 0],
+      direction: [1, 0, 0], owned: true, stuck: false, age: 0 });
+    updateArrows(0.1);
+    assert(!arrows[0].stuck && arrows[0].position[0] > 400,
+      "arrows pass through the space above a ramp");
+    arrows[0].position = [400.9, y + 0.4, 400.5];
+    updateArrows(0.01);
+    assert(arrows[0].stuck, "arrows hit the solid part of a ramp");
+    arrows.length = 0;
+
+    set(240, 260, "wood_slanted_slab", 1);
+    camera.pos = [240.5, y, 260.5];
+    for (let i = 0; i < 80; i++) rendererState.render();
+    const rampMesh = rendererState.chunks.get("30,32").meshes
+      .find(mesh => !mesh.material.emissive.getHex());
+    const rampPositions = rampMesh.geometry.attributes.position.array;
+    const rampNormals = rampMesh.geometry.attributes.normal.array;
+    let slopingVertices = 0;
+    for (let i = 0; i < rampPositions.length; i += 3) {
+      if (rampPositions[i] >= 240 && rampPositions[i] <= 241 &&
+          rampPositions[i + 2] >= 260 && rampPositions[i + 2] <= 261 &&
+          Math.abs(rampNormals[i] + Math.SQRT1_2) < 1e-6 &&
+          Math.abs(rampNormals[i + 1] - Math.SQRT1_2) < 1e-6 &&
+          Math.abs(rampPositions[i + 1] - y - (rampPositions[i] - 240)) < 1e-6) slopingVertices++;
+    }
+    assert(slopingVertices === 6, "rendered slanted slab has a diagonal top");
+
+    // The corner's neighboring ramp is in the next chunk.
+    set(351, 352, "wood_slanted_slab", 1);
+    set(352, 352, "stone_slanted_slab", 0);
+    camera.pos = [351.5, y, 352.5];
+    const cornerSlopeVertices = () => {
+      for (let i = 0; i < 80; i++) rendererState.render();
+      const mesh = rendererState.chunks.get("43,44").meshes
+        .find(item => !item.material.emissive.getHex());
+      const positions = mesh.geometry.attributes.position.array;
+      const normals = mesh.geometry.attributes.normal.array;
+      let count = 0;
+      for (let i = 0; i < positions.length; i += 3) {
+        if (positions[i] >= 351 && positions[i] <= 352 &&
+            positions[i + 2] >= 352 && positions[i + 2] <= 353 &&
+            Math.abs(normals[i + 1] - Math.SQRT1_2) < 1e-6) count++;
+      }
+      return count;
+    };
+    assert(cornerSlopeVertices() === 12, "corner renders two sloping faces across chunk boundary");
+    blockEdits.set(blockKey(352, y, 352), null);
+    assert(cornerSlopeVertices() === 6, "removing neighbor rebuilds straight ramp");
+    set(352, 352, "stone_slanted_slab", 0);
+    assert(cornerSlopeVertices() === 12, "replacing neighbor rebuilds corner");
 
     set(96, 100, "stone_stairs", 0);
     camera.pos = [96.5, y, 100.5];

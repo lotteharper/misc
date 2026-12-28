@@ -65,8 +65,10 @@ class WorldConsumerTests(unittest.IsolatedAsyncioTestCase):
         inventory[6] = {"type": "wood_stairs", "color": "#b98250", "count": 4}
         inventory[7] = {"type": "stone_stairs", "color": "#777b90", "count": 4}
         inventory[8] = {"type": "ladder", "color": "#b7856e", "count": 3}
+        inventory[9] = {"type": "wood_slanted_slab", "color": "#b98260", "count": 2}
+        inventory[10] = {"type": "stone_slanted_slab", "color": "#777ba0", "count": 2}
         self.assertEqual(consumers.clean_inventory(inventory), inventory)
-        for item in inventory[4:9]:
+        for item in inventory[4:11]:
             self.assertEqual(consumers.clean_item(item), item)
         position = {"x": 1, "y": 2, "z": 3, "yaw": 0, "pitch": 0, "held": "ladder"}
         self.assertEqual(consumers.clean_position(position), position)
