@@ -52,6 +52,11 @@ direction the player faces when placing them and form outer corners when they
 meet perpendicular stairs. Slabs and stair steps can be walked up and down
 without jumping.
 
+Wood planks and stone also craft into slanted slabs (two per block). They rise
+away from the placing player, form outer corners against perpendicular ramps,
+and can be walked up and down smoothly. Deploy the updated consumer with the
+client to preserve these items in multiplayer inventories.
+
 Craft three ladders from seven sticks and place each against the side of a solid
 block, slab, or stair. Walk toward a ladder to climb it; ladders cannot be placed
 on top of or under a block. Deploy the updated consumer with the client so

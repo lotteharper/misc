@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 ITEM_TYPES = {
     "log", "planks", "sticks", "stone", "dirt", "leaves",
     "wood_slab", "stone_slab", "wood_stairs", "stone_stairs",
+    "wood_slanted_slab", "stone_slanted_slab",
     "coal", "iron_ore", "gold_ore", "crystal_ore",
     "iron_ingot", "gold_ingot", "crystal",
     "wood_pickaxe", "stone_pickaxe", "iron_pickaxe",

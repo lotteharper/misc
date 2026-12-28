@@ -348,6 +348,50 @@ function createVoxelRenderer() {
         return;
       }
 
+      if (isSlantedSlab(type)) {
+        const directions = slantedSlabDirections(block);
+        const [dx, dz] = directions[0];
+        const color = ITEM_DEFINITIONS[type.startsWith("wood_") ? "planks" : "stone"].color;
+        if (directions.length === 2) {
+          const [sx, sz] = directions[1];
+          const point = (a, b, height) => [
+            x + 0.5 + dx * (a - 0.5) + sx * (b - 0.5),
+            y + height,
+            z + 0.5 + dz * (a - 0.5) + sz * (b - 0.5)
+          ];
+          const low = point(0, 0, 0), sideA = point(1, 0, 0);
+          const sideB = point(0, 1, 0), base = point(1, 1, 0);
+          const peak = point(1, 1, 1);
+          const faces = [
+            [[-dx * Math.SQRT1_2, Math.SQRT1_2, -dz * Math.SQRT1_2], [low, sideB, peak, peak]],
+            [[-sx * Math.SQRT1_2, Math.SQRT1_2, -sz * Math.SQRT1_2], [low, sideA, peak, peak]],
+            [[dx, 0, dz], [sideA, base, peak, peak]],
+            [[sx, 0, sz], [sideB, base, peak, peak]],
+            [[0, -1, 0], [low, sideA, base, sideB]]
+          ];
+          for (const [normal, points] of faces) quad(arrays.terrain, points, normal, color);
+          return;
+        }
+        const point = (along, across, height) => [
+          x + 0.5 + dx * (along - 0.5) - dz * (across - 0.5),
+          y + height,
+          z + 0.5 + dz * (along - 0.5) + dx * (across - 0.5)
+        ];
+        const lowLeft = point(0, 0, 0), lowRight = point(0, 1, 0);
+        const baseLeft = point(1, 0, 0), baseRight = point(1, 1, 0);
+        const highLeft = point(1, 0, 1), highRight = point(1, 1, 1);
+        const faces = [
+          [[-dx * Math.SQRT1_2, Math.SQRT1_2, -dz * Math.SQRT1_2],
+            [lowLeft, highLeft, highRight, lowRight]],
+          [[dx, 0, dz], [baseLeft, baseRight, highRight, highLeft]],
+          [[0, -1, 0], [lowLeft, lowRight, baseRight, baseLeft]],
+          [[dz, 0, -dx], [lowLeft, baseLeft, highLeft, highLeft]],
+          [[-dz, 0, dx], [lowRight, highRight, baseRight, baseRight]]
+        ];
+        for (const [normal, points] of faces) quad(arrays.terrain, points, normal, color);
+        return;
+      }
+
       if (isPartialBlock(type)) {
         const color = ITEM_DEFINITIONS[type.startsWith("wood_") ? "planks" : "stone"].color;
         for (const [index, box] of blockBoxes(block).entries()) {

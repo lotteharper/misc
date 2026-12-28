@@ -773,7 +773,7 @@
   </div>
 
   <script src="/static/js/three.min.js"></script>
-  <script src="/static/js/voxel-renderer.js?v=1.0.2"></script>
+  <script src="/static/js/voxel-renderer.js?v=1.0.3"></script>
   <script>
     "use strict";
 
@@ -1001,6 +1001,8 @@
       stone_slab:    { name: "Stone Slab",    color: "#777b80" },
       wood_stairs:   { name: "Wood Stairs",   color: "#b98250" },
       stone_stairs:  { name: "Stone Stairs",  color: "#777b90" },
+      wood_slanted_slab:  { name: "Wood Slanted Slab",  color: "#b98260" },
+      stone_slanted_slab: { name: "Stone Slanted Slab", color: "#777ba0" },
       sticks:        { name: "Sticks",        color: "#c99355" },
       stone:         { name: "Stone",         color: "#777b82" },
       dirt:          { name: "Dirt",          color: "#826344" },
@@ -1156,6 +1158,8 @@
       ...[["wood", "planks"], ["stone", "stone"]].flatMap(([material, ingredient]) => [
         { id: `${material}_slab`, label: `2 ${material === "wood" ? "Wood" : "Stone"} Slabs`,
           ingredients: { [ingredient]: 1 }, output: { type: `${material}_slab`, count: 2 } },
+        { id: `${material}_slanted_slab`, label: `2 ${material === "wood" ? "Wood" : "Stone"} Slanted Slabs`,
+          ingredients: { [ingredient]: 1 }, output: { type: `${material}_slanted_slab`, count: 2 } },
         { id: `${material}_stairs`, label: `4 ${material === "wood" ? "Wood" : "Stone"} Stairs`,
           ingredients: { [ingredient]: 3 }, output: { type: `${material}_stairs`, count: 4 } }
       ]),
@@ -1267,6 +1271,8 @@
       if (LADDER_COLOR_PATTERN.test(normalized)) return "ladder";
       if (/^#b9825[0-3]$/.test(normalized)) return "wood_stairs";
       if (/^#777b9[0-3]$/.test(normalized)) return "stone_stairs";
+      if (/^#b9826[0-3]$/.test(normalized)) return "wood_slanted_slab";
+      if (/^#777ba[0-3]$/.test(normalized)) return "stone_slanted_slab";
 
       for (const [type, definition] of Object.entries(ITEM_DEFINITIONS)) {
         if (definition.color.toLowerCase() === normalized) return type;
@@ -1417,17 +1423,47 @@
 
     function isPartialBlock(type) {
       return type === "wood_slab" || type === "stone_slab" ||
-        type === "wood_stairs" || type === "stone_stairs";
+        type === "wood_stairs" || type === "stone_stairs" || isSlantedSlab(type);
     }
 
     const STAIR_DIRECTIONS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
+    function isSlantedSlab(type) {
+      return type === "wood_slanted_slab" || type === "stone_slanted_slab";
+    }
+
+    function slantedSlabDirections(block) {
+      const facing = parseInt(block.color.slice(-1), 16);
+      const direction = STAIR_DIRECTIONS[facing];
+      const neighbor = getBlock(block.x + direction[0], block.y, block.z + direction[1]);
+      if (isSlantedSlab(blockType(neighbor))) {
+        const neighborFacing = parseInt(neighbor.color.slice(-1), 16);
+        if ((facing + neighborFacing) % 2 === 1) {
+          const sideDirection = STAIR_DIRECTIONS[neighborFacing];
+          const side = getBlock(block.x - sideDirection[0], block.y, block.z - sideDirection[1]);
+          if (!isSlantedSlab(blockType(side)) || parseInt(side.color.slice(-1), 16) !== facing) {
+            return [direction, sideDirection];
+          }
+        }
+      }
+      return [direction];
+    }
+
+    function slantedSlabPlaneHeight(block, x, z, [dx, dz]) {
+      return block.y + 0.5 + dx * (x - block.x - 0.5) + dz * (z - block.z - 0.5);
+    }
+
+    function slantedSlabHeight(block, x, z) {
+      return Math.min(...slantedSlabDirections(block)
+        .map(direction => slantedSlabPlaneHeight(block, x, z, direction)));
+    }
 
     // Stairs rise in the direction the player faced when placing them.
     function blockBoxes(block) {
       const { x, y, z } = block;
       const type = blockType(block);
       const bounds = blockBounds(block);
-      if (!isPartialBlock(type)) return [{ ...bounds, minY: y, maxY: y + 1 }];
+      if (!isPartialBlock(type) || isSlantedSlab(type)) return [{ ...bounds, minY: y, maxY: y + 1 }];
       const boxes = [{ ...bounds, minY: y, maxY: y + 0.5 }];
       if (type.endsWith("_stairs")) {
         const facing = parseInt(block.color.slice(-1), 16);
@@ -3208,7 +3244,7 @@
     // ---------------------------------------------------------------------
     // Voxel-grid raycast from the center crosshair
     // ---------------------------------------------------------------------
-    function rayHitsBox(origin, direction, bounds, maxDistance) {
+    function rayBoxInterval(origin, direction, bounds, maxDistance) {
       const min = [bounds.minX, bounds.minY, bounds.minZ];
       const max = [bounds.maxX, bounds.maxY, bounds.maxZ];
       let near = 0;
@@ -3217,7 +3253,7 @@
       for (let axis = 0; axis < 3; axis++) {
         if (Math.abs(direction[axis]) < 1e-12) {
           if (origin[axis] < min[axis] || origin[axis] > max[axis]) {
-            return false;
+            return null;
           }
           continue;
         }
@@ -3228,9 +3264,35 @@
 
         near = Math.max(near, t1);
         far = Math.min(far, t2);
-        if (near > far) return false;
+        if (near > far) return null;
       }
 
+      return [near, far];
+    }
+
+    function rayHitsBox(origin, direction, bounds, maxDistance) {
+      return rayBoxInterval(origin, direction, bounds, maxDistance) !== null;
+    }
+
+    function rayHitsBlock(origin, direction, block, maxDistance) {
+      if (!isSlantedSlab(blockType(block))) {
+        return blockBoxes(block).some(box => rayHitsBox(origin, direction, box, maxDistance));
+      }
+      const interval = rayBoxInterval(origin, direction, blockBoxes(block)[0], maxDistance);
+      if (!interval) return false;
+      let [near, far] = interval;
+      for (const [dx, dz] of slantedSlabDirections(block)) {
+        const difference = origin[1] - slantedSlabPlaneHeight(block, origin[0], origin[2], [dx, dz]);
+        const rate = direction[1] - dx * direction[0] - dz * direction[2];
+        if (Math.abs(rate) < 1e-12) {
+          if (difference > 1e-10) return false;
+        } else if (rate > 0) {
+          far = Math.min(far, -difference / rate);
+        } else {
+          near = Math.max(near, -difference / rate);
+        }
+        if (near > far + 1e-10) return false;
+      }
       return true;
     }
 
@@ -3294,7 +3356,7 @@
           cellBlock &&
           (!(cellBlock.type === "door" || blockType(cellBlock) === "ladder" ||
              isPartialBlock(blockType(cellBlock))) ||
-            blockBoxes(cellBlock).some(box => rayHitsBox(origin, direction, box, maxDistance)))
+            rayHitsBlock(origin, direction, cellBlock, maxDistance))
         ) {
           return { hit: [...cell], previous };
         }
@@ -3740,7 +3802,9 @@
             const next = arrow.position.map((value, axis) => value + step[axis]);
             const block = arrow.owned ? getBlock(...next.map(Math.floor)) : null;
             if (isCollidableBlock(block)) {
-              if (blockBoxes(block).some(bounds =>
+              if (isSlantedSlab(blockType(block))
+                ? next[1] <= slantedSlabHeight(block, next[0], next[2])
+                : blockBoxes(block).some(bounds =>
                 next[0] >= bounds.minX && next[0] <= bounds.maxX &&
                 next[1] >= bounds.minY && next[1] <= bounds.maxY &&
                 next[2] >= bounds.minZ && next[2] <= bounds.maxZ)) {
@@ -3954,7 +4018,7 @@
         bounds = blockBounds({ x, y, z, color, type });
       } else if (type === "fence") {
         bounds = blockBounds({ x, y, z, color, type });
-      } else if (type.endsWith("_stairs") && isPartialBlock(type)) {
+      } else if ((type.endsWith("_stairs") && isPartialBlock(type)) || isSlantedSlab(type)) {
         color = `${ITEM_DEFINITIONS[type].color.slice(0, -1)}${doorFacingFromYaw(camera.rot[1])}`;
       }
 
@@ -3996,6 +4060,19 @@
     // Collision and physics
     // ---------------------------------------------------------------------
     function playerOverlapsBlock(x, feetY, z, block, height = postureHeight(playerPosture)) {
+      if (isSlantedSlab(blockType(block))) {
+        const minX = Math.max(x - PLAYER_HALF_WIDTH, block.x);
+        const maxX = Math.min(x + PLAYER_HALF_WIDTH, block.x + 1);
+        const minZ = Math.max(z - PLAYER_HALF_WIDTH, block.z);
+        const maxZ = Math.min(z + PLAYER_HALF_WIDTH, block.z + 1);
+        if (minX >= maxX || minZ >= maxZ || feetY + height <= block.y) return false;
+        const directions = slantedSlabDirections(block);
+        const dx = directions.reduce((sum, direction) => sum + direction[0], 0);
+        const dz = directions.reduce((sum, direction) => sum + direction[1], 0);
+        const top = Math.min(...directions.map(direction => slantedSlabPlaneHeight(block,
+          dx > 0 ? maxX : minX, dz > 0 ? maxZ : minZ, direction)));
+        return feetY < top - 1e-9;
+      }
       return blockBoxes(block).some(bounds =>
         x + PLAYER_HALF_WIDTH > bounds.minX &&
         x - PLAYER_HALF_WIDTH < bounds.maxX &&
@@ -4040,6 +4117,7 @@
         const block = getBlock(bx, y, bz);
         if (!isCollidableBlock(block)) continue;
 
+        if (isSlantedSlab(blockType(block))) return slantedSlabHeight(block, x, z);
         const heights = blockBoxes(block)
           .filter(box => x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ)
           .map(box => box.maxY);
