@@ -273,8 +273,8 @@
     #armorPreview .boot.right { right: 29px; }
     #armorStatus { font-size: 13px; line-height: 1.4; }
     #heldItem {
-      position: fixed; right: 5%; bottom: 90px; z-index: 3;
-      width: 110px; height: 110px; color: white; pointer-events: none;
+      position: fixed; right: 0; bottom: 0; z-index: 3;
+      width: 190px; height: 200px; color: white; pointer-events: none;
       text-align: center; font-size: 13px; text-shadow: 1px 1px 3px black;
       transform-origin: bottom right; animation: handIdle 3s ease-in-out infinite;
     }
@@ -282,12 +282,19 @@
     @keyframes handIdle { 50% { transform: rotate(3deg); } }
     @keyframes handWalk { from { transform: rotate(-8deg) translateY(3px); } to { transform: rotate(8deg) translateY(-4px); } }
     #heldItem::before {
-      content: ""; position: absolute; width: 40px; height: 70px;
-      right: 5px; bottom: -30px; border: 3px solid #a87d59;
-      border-radius: 12px; background: #e4bd96; transform: rotate(25deg);
+      content: ""; position: absolute; width: 58px; height: 210px;
+      right: 0; bottom: -55px; border: 3px solid #29211e;
+      border-radius: 10px; background: var(--arm-color, #51759b);
+      transform: rotate(-42deg); transform-origin: bottom center;
     }
-    #heldItemIcon { position: relative; display: block; font-size: 60px; line-height: 75px; }
-    #heldItemName { position: relative; }
+    #heldItem::after {
+      content: ""; position: absolute; width: 57px; height: 55px;
+      left: 8px; top: 51px; border: 3px solid #a87d59;
+      border-radius: 10px; background: #e4bd96;
+      transform: rotate(-42deg);
+    }
+    #heldItemIcon { position: absolute; z-index: 1; left: -10px; top: 20px; width: 90px; font-size: 60px; line-height: 75px; }
+    #heldItemName { position: absolute; z-index: 1; top: 95px; left: 0; width: 120px; }
 
     .slot {
       position: relative;
@@ -691,7 +698,7 @@
   {% include 'preload.html' %}
   <div id="connectionOverlay" role="status" aria-live="assertive">Connecting to game server...</div>
   <div class="hint">
-    WASD move · Space jump · Right-click mine (hold) · Left-click place / open chests &amp; doors (or F) · E inventory
+    WASD move · Space jump · Hold Shift crouch / Ctrl crawl · Controller: hold L3 crouch / R3 crawl · Right-click mine (hold) · Left-click place / open chests &amp; doors (or F) · E inventory
     <span id="controllerStatus"> · Controller: not connected</span>
   </div>
 
@@ -706,7 +713,7 @@
   <div id="crosshair" aria-hidden="true"></div>
   <div id="toast" role="status" aria-live="polite"></div>
   <div id="itemTooltip" role="status" aria-live="polite"></div>
-  <div id="heldItem" aria-label="Held item" hidden><span id="heldItemIcon"></span><span id="heldItemName"></span></div>
+  <div id="heldItem" aria-label="Held item"><span id="heldItemIcon"></span><span id="heldItemName"></span></div>
 
   <div id="touchControls" aria-label="Touch game controls">
     <div id="moveStick" class="touch-stick" aria-label="Movement joystick">
@@ -723,6 +730,8 @@
       <button type="button" data-touch-action="jump">A<br>Jump</button>
       <button type="button" data-touch-action="mine">Mine<br>Hold 1s</button>
       <button type="button" data-touch-action="place">Place</button>
+      <button type="button" data-touch-action="crouch">Hold<br>Crouch</button>
+      <button type="button" data-touch-action="crawl">Hold<br>Crawl</button>
       <button id="bagButton" type="button">Bag</button>
     </div>
   </div>
@@ -952,6 +961,19 @@
     const PLAYER_HALF_WIDTH = 0.28;
     const PLAYER_HEIGHT = 1.7;
     const EYE_HEIGHT = 1.6;
+    const POSTURE_HEIGHTS = { stand: PLAYER_HEIGHT, crouch: 1.4, crawl: 0.8 };
+    const POSTURE_EYES = { stand: EYE_HEIGHT, crouch: 1.25, crawl: 0.45 };
+    let playerPosture = "stand";
+    let touchCrouch = false, touchCrawl = false;
+    let gamepadCrouch = false, gamepadCrawl = false;
+
+    function postureHeight(posture) {
+      return POSTURE_HEIGHTS[posture] || PLAYER_HEIGHT;
+    }
+
+    function eyeHeight() {
+      return POSTURE_EYES[playerPosture];
+    }
 
     const MOVE_SPEED = 5;
     const LADDER_CLIMB_SPEED = 4;
@@ -2585,10 +2607,11 @@
     function renderInventory() {
       const selectedItem = inventory[selectedSlot];
       const heldType = selectedItem && (selectedItem.type || itemTypeFromColor(selectedItem.color));
-      heldItemElement.hidden = !heldType;
       document.getElementById("heldItemIcon").textContent = heldType ? itemIcon(heldType) || "■" : "";
       document.getElementById("heldItemIcon").style.color = heldType ? ITEM_DEFINITIONS[heldType]?.color || selectedItem.color : "";
       document.getElementById("heldItemName").textContent = heldType ? itemDisplayName(heldType) : "";
+      heldItemElement.style.setProperty("--arm-color",
+        armor[1] ? ITEM_DEFINITIONS[armor[1].type].color : playerColor(localPlayerId || ""));
       if (selectedItem && selectedItem.count > 0) {
         const selectedType =
           selectedItem.type || itemTypeFromColor(selectedItem.color);
@@ -2918,6 +2941,7 @@
           z: camera.pos[2],
           yaw: camera.rot[1],
           pitch: camera.rot[0],
+          posture: playerPosture,
           held: inventory[selectedSlot]?.type || null,
           armor: armor.map(item => item?.type || null)
         }
@@ -3143,6 +3167,7 @@
         ];
         camera.velocityY = 0;
         camera.grounded = false;
+        playerPosture = Object.hasOwn(POSTURE_HEIGHTS, saved.posture) ? saved.posture : "stand";
       }
 
       if (!inventoryDirty) {
@@ -3221,7 +3246,7 @@
 
       const origin = [
         camera.pos[0],
-        camera.pos[1] + EYE_HEIGHT,
+        camera.pos[1] + eyeHeight(),
         camera.pos[2]
       ];
 
@@ -3513,7 +3538,7 @@
           const blocked =
             camera.pos[0] + PLAYER_HALF_WIDTH > bounds.minX &&
             camera.pos[0] - PLAYER_HALF_WIDTH < bounds.maxX &&
-            camera.pos[1] + PLAYER_HEIGHT > edit.y &&
+            camera.pos[1] + postureHeight(playerPosture) > edit.y &&
             camera.pos[1] < edit.y + 1 &&
             camera.pos[2] + PLAYER_HALF_WIDTH > bounds.minZ &&
             camera.pos[2] - PLAYER_HALF_WIDTH < bounds.maxZ;
@@ -3574,7 +3599,7 @@
       if (isBow) {
         const networked = hasLoadedServerState && worldSocket?.readyState === WebSocket.OPEN;
         const arrow = {
-          position: [camera.pos[0], camera.pos[1] + EYE_HEIGHT, camera.pos[2]],
+          position: [camera.pos[0], camera.pos[1] + eyeHeight(), camera.pos[2]],
           velocity: direction.map(component => component * 22),
           direction,
           stuck: false,
@@ -3594,8 +3619,8 @@
       let targetPosition = null;
       let best = 3.2;
       for (const [id, position] of remotePlayers) {
-        const delta = [position.x - camera.pos[0], position.y + 0.9 -
-          (camera.pos[1] + EYE_HEIGHT), position.z - camera.pos[2]];
+        const delta = [position.x - camera.pos[0], position.y + postureHeight(position.posture) * (0.9 / PLAYER_HEIGHT) -
+          (camera.pos[1] + eyeHeight()), position.z - camera.pos[2]];
         const distance = Math.hypot(...delta);
         const dot = (delta[0] * direction[0] + delta[1] * direction[1] +
           delta[2] * direction[2]) / (distance || 1);
@@ -3731,7 +3756,7 @@
             for (const [id, position] of arrow.owned ? remotePlayers : []) {
               if (position && Math.abs(next[0] - position.x) <= 0.325 &&
                   Math.abs(next[2] - position.z) <= 0.325 &&
-                  next[1] >= position.y && next[1] <= position.y + PLAYER_HEIGHT) {
+                  next[1] >= position.y && next[1] <= position.y + postureHeight(position.posture)) {
                 target = id;
                 break;
               }
@@ -3937,7 +3962,7 @@
         ? playerOverlapsBlock(camera.pos[0], camera.pos[1], camera.pos[2], { x, y, z, color, type })
         : camera.pos[0] + PLAYER_HALF_WIDTH > bounds.minX &&
           camera.pos[0] - PLAYER_HALF_WIDTH < bounds.maxX &&
-          camera.pos[1] + PLAYER_HEIGHT > y &&
+          camera.pos[1] + postureHeight(playerPosture) > y &&
           camera.pos[1] < y + (type === "door" ? 2 : 1) &&
           camera.pos[2] + PLAYER_HALF_WIDTH > bounds.minZ &&
           camera.pos[2] - PLAYER_HALF_WIDTH < bounds.maxZ;
@@ -3970,31 +3995,31 @@
     // ---------------------------------------------------------------------
     // Collision and physics
     // ---------------------------------------------------------------------
-    function playerOverlapsBlock(x, feetY, z, block) {
+    function playerOverlapsBlock(x, feetY, z, block, height = postureHeight(playerPosture)) {
       return blockBoxes(block).some(bounds =>
         x + PLAYER_HALF_WIDTH > bounds.minX &&
         x - PLAYER_HALF_WIDTH < bounds.maxX &&
         z + PLAYER_HALF_WIDTH > bounds.minZ &&
         z - PLAYER_HALF_WIDTH < bounds.maxZ &&
-        feetY + PLAYER_HEIGHT > bounds.minY &&
+        feetY + height > bounds.minY &&
         feetY < bounds.maxY
       );
     }
 
-    function findOverlappingBlock(x, feetY, z) {
+    function findOverlappingBlock(x, feetY, z, height = postureHeight(playerPosture)) {
       const minX = Math.floor(x - PLAYER_HALF_WIDTH);
       const maxX = Math.floor(x + PLAYER_HALF_WIDTH);
       const minZ = Math.floor(z - PLAYER_HALF_WIDTH);
       const maxZ = Math.floor(z + PLAYER_HALF_WIDTH);
       const minY = Math.floor(feetY + 0.001);
-      const maxY = Math.floor(feetY + PLAYER_HEIGHT - 0.001);
+      const maxY = Math.floor(feetY + height - 0.001);
 
       for (let bx = minX; bx <= maxX; bx++) {
         for (let by = minY; by <= maxY; by++) {
           for (let bz = minZ; bz <= maxZ; bz++) {
             const block = getBlock(bx, by, bz);
 
-            if (isCollidableBlock(block) && playerOverlapsBlock(x, feetY, z, block)) {
+            if (isCollidableBlock(block) && playerOverlapsBlock(x, feetY, z, block, height)) {
               return block;
             }
           }
@@ -4051,7 +4076,7 @@
       const minZ = Math.floor(camera.pos[2] - PLAYER_HALF_WIDTH);
       const maxZ = Math.floor(camera.pos[2] + PLAYER_HALF_WIDTH);
       const minY = Math.floor(camera.pos[1] + 0.001);
-      const maxY = Math.floor(camera.pos[1] + PLAYER_HEIGHT - 0.001);
+      const maxY = Math.floor(camera.pos[1] + postureHeight(playerPosture) - 0.001);
 
       for (let x = minX; x <= maxX; x++) {
         for (let y = minY; y <= maxY; y++) {
@@ -4070,7 +4095,7 @@
       const minZ = Math.floor(camera.pos[2] - PLAYER_HALF_WIDTH);
       const maxZ = Math.floor(camera.pos[2] + PLAYER_HALF_WIDTH);
       const minY = Math.floor(camera.pos[1] + 1e-6);
-      const maxY = Math.floor(camera.pos[1] + PLAYER_HEIGHT - 1e-6);
+      const maxY = Math.floor(camera.pos[1] + postureHeight(playerPosture) - 1e-6);
       let factor = 0;
       for (let x = minX; x <= maxX; x++) {
         for (let y = minY; y <= maxY; y++) {
@@ -4086,11 +4111,26 @@
       return factor;
     }
 
+    function updatePosture() {
+      const active = !inventoryOpen && !chestOpen;
+      const crawl = active && (keys.ControlLeft || keys.ControlRight || touchCrawl || gamepadCrawl);
+      const crouch = active && (keys.ShiftLeft || keys.ShiftRight || touchCrouch || gamepadCrouch);
+      const choices = crawl ? ["crawl"] : crouch ? ["crouch", "crawl"] : ["stand", "crouch", "crawl"];
+      for (const posture of choices) {
+        if (postureHeight(posture) <= postureHeight(playerPosture) ||
+            !findOverlappingBlock(...camera.pos, postureHeight(posture))) {
+          playerPosture = posture;
+          break;
+        }
+      }
+    }
+
     // Players use a smaller circular footprint so two can pass in a one-block corridor.
     const PLAYER_SEPARATION = 0.4;
 
     function overlappingPlayer(x, y, z, position) {
-      return position && y < position.y + PLAYER_HEIGHT && y + PLAYER_HEIGHT > position.y &&
+      return position && y < position.y + postureHeight(position.posture) &&
+        y + postureHeight(playerPosture) > position.y &&
         Math.hypot(x - position.x, z - position.z) < PLAYER_SEPARATION - 1e-6;
     }
 
@@ -4190,6 +4230,7 @@
     }
 
     function updatePhysics(dt) {
+      updatePosture();
       separatePlayers();
       const knockbackDistance = Math.hypot(...knockbackVelocity) * dt;
       const knockbackSteps = Math.max(1, Math.ceil(knockbackDistance / 0.1));
@@ -4242,7 +4283,7 @@
         if (distance > 0) climbFactor = ladderClimbFactor(dx / distance, dz / distance);
       }
 
-      if (jumpRequested && camera.grounded) {
+      if (jumpRequested && camera.grounded && playerPosture !== "crawl") {
         camera.velocityY = JUMP_SPEED;
         camera.grounded = false;
       }
@@ -4272,13 +4313,13 @@
         camera.grounded = true;
       }
 
-      // Ceiling collision uses the same 1.7-block player height.
+      const height = postureHeight(playerPosture);
       const minX = Math.floor(camera.pos[0] - PLAYER_HALF_WIDTH);
       const maxX = Math.floor(camera.pos[0] + PLAYER_HALF_WIDTH);
       const minZ = Math.floor(camera.pos[2] - PLAYER_HALF_WIDTH);
       const maxZ = Math.floor(camera.pos[2] + PLAYER_HALF_WIDTH);
       const minY = Math.floor(camera.pos[1] - 1);
-      const maxY = Math.floor(camera.pos[1] + PLAYER_HEIGHT + 1);
+      const maxY = Math.floor(camera.pos[1] + height + 1);
 
       for (let x = minX; x <= maxX; x++) {
         for (let z = minZ; z <= maxZ; z++) {
@@ -4293,11 +4334,11 @@
                 camera.pos[2] + PLAYER_HALF_WIDTH > bounds.minZ &&
                 camera.pos[2] - PLAYER_HALF_WIDTH < bounds.maxZ;
               if (!horizontalOverlap) continue;
-              const previousHead = previousFeet + PLAYER_HEIGHT;
-              const currentHead = camera.pos[1] + PLAYER_HEIGHT;
+              const previousHead = previousFeet + height;
+              const currentHead = camera.pos[1] + height;
               if (camera.velocityY > 0 && previousHead <= bounds.minY + 0.02 &&
                   currentHead > bounds.minY) {
-                camera.pos[1] = bounds.minY - PLAYER_HEIGHT;
+                camera.pos[1] = bounds.minY - height;
                 camera.velocityY = 0;
               }
             }
@@ -4390,7 +4431,9 @@
       }
 
       if ([
-        "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"
+        "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+        "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight",
+        "KeyW", "KeyA", "KeyS", "KeyD"
       ].includes(event.code)) {
         event.preventDefault();
       }
@@ -4561,6 +4604,10 @@
 
         if (action === "jump") {
           jumpRequested = true;
+        } else if (action === "crouch") {
+          touchCrouch = true;
+        } else if (action === "crawl") {
+          touchCrawl = true;
         } else if (action === "mine") {
           startMining("touch");
         } else if (action === "place") {
@@ -4570,16 +4617,22 @@
         }
       });
 
-      function release(event) {
-        if (event.pointerId !== activePointerId) return;
-
+      function reset() {
         activePointerId = null;
         if (action === "mine") stopMining("touch");
+        if (action === "crouch") touchCrouch = false;
+        if (action === "crawl") touchCrawl = false;
+      }
+
+      function release(event) {
+        if (event.pointerId !== activePointerId) return;
+        reset();
       }
 
       button.addEventListener("pointerup", release);
       button.addEventListener("pointercancel", release);
       button.addEventListener("lostpointercapture", release);
+      touchJoystickResets.add(reset);
     }
 
     document.querySelectorAll("[data-touch-action]").forEach(button => {
@@ -4657,6 +4710,7 @@
       if (!navigator.getGamepads) {
         controllerStatus.textContent = " · Controller API unavailable";
         gamepadMoveX = gamepadMoveY = gamepadLookX = gamepadLookY = 0;
+        gamepadCrouch = gamepadCrawl = false;
         return;
       }
 
@@ -4671,6 +4725,7 @@
 
       if (!gamepad) {
         gamepadMoveX = gamepadMoveY = gamepadLookX = gamepadLookY = 0;
+        gamepadCrouch = gamepadCrawl = false;
         controllerStatus.textContent = " · Controller: not connected";
         clearGamepadPressedState();
         stopMining("gamepad");
@@ -4692,6 +4747,8 @@
       const nextSlot = button(3);
       const mine = button(4) || button(6);
       const place = button(5) || button(7);
+      gamepadCrouch = button(10) && !inventoryOpen && !chestOpen;
+      gamepadCrawl = button(11) && !inventoryOpen && !chestOpen;
       const dpadUp = button(12);
       const dpadDown = button(13);
       const dpadLeft = button(14);
@@ -4759,6 +4816,7 @@
     window.addEventListener("gamepaddisconnected", () => {
       controllerStatus.textContent = " · Controller: not connected";
       gamepadMoveX = gamepadMoveY = gamepadLookX = gamepadLookY = 0;
+      gamepadCrouch = gamepadCrawl = false;
       clearGamepadPressedState();
       stopMining("gamepad");
     });

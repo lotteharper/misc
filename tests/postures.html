@@ -1,0 +1,127 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Player posture tests</title>
+<pre id="result">Running...</pre>
+<iframe id="game" src="../index.html" width="640" height="480"></iframe>
+<script>
+  function runTests() {
+    const failures = [];
+    const assert = (condition, message) => { if (!condition) failures.push(message); };
+    const originalSocket = window.WebSocket;
+    const originalGamepads = Object.getOwnPropertyDescriptor(navigator, "getGamepads");
+    class TestSocket {
+      static OPEN = 1;
+      constructor() { this.readyState = 1; this.listeners = {}; this.sent = []; }
+      addEventListener(type, handler) { this.listeners[type] = handler; }
+      send(message) { this.sent.push(JSON.parse(message)); }
+      receive(message) { this.listeners.message({ data: JSON.stringify(message) }); }
+    }
+    window.WebSocket = TestSocket;
+    try {
+      connectWorldSocket();
+      worldSocket.receive({ type: "welcome", player_id: "self", players: [],
+        edits: [], containers: [], inventory: Array(27).fill(null) });
+      camera.pos = [0.5, 100, 0.5];
+      camera.rot = [0, 0];
+      camera.grounded = true;
+      const block = (x, y, z) => ({ x, y, z, type: "stone", color: "#777b82" });
+      for (let z = 0; z <= 3; z++) blockEdits.set(blockKey(0, 99, z), block(0, 99, z));
+      blockEdits.set(blockKey(0, 101, 1), block(0, 101, 1));
+      assert(findOverlappingBlock(0.5, 100, 1.5), "standing cannot enter a one-block tunnel");
+      document.dispatchEvent(new KeyboardEvent("keydown", { code: "ShiftLeft" }));
+      updatePosture();
+      assert(playerPosture === "crouch" && eyeHeight() === 1.25, "Shift crouches and lowers the eye");
+      assert(findOverlappingBlock(0.5, 100, 1.5), "crouching cannot enter a one-block tunnel");
+      document.dispatchEvent(new KeyboardEvent("keydown", { code: "ControlLeft" }));
+      updatePosture();
+      assert(playerPosture === "crawl" && eyeHeight() === 0.45, "Ctrl takes priority and lowers the eye to the ground");
+      const moveKey = new KeyboardEvent("keydown", { code: "KeyW", ctrlKey: true, cancelable: true });
+      document.dispatchEvent(moveKey);
+      assert(moveKey.defaultPrevented, "Ctrl+W moves without triggering the browser shortcut");
+      document.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyW" }));
+      assert(!findOverlappingBlock(0.5, 100, 1.5), "crawling fits a one-block tunnel");
+      for (let i = 0; i < 10; i++) tryHorizontalMove(0, 0.1);
+      assert(camera.pos[2] > 1.49, "crawling moves into the tunnel");
+      document.dispatchEvent(new KeyboardEvent("keyup", { code: "ControlLeft" }));
+      document.dispatchEvent(new KeyboardEvent("keyup", { code: "ShiftLeft" }));
+      updatePosture();
+      assert(playerPosture === "crawl", "releasing controls under a ceiling keeps the player crawling");
+      rendererState.render();
+      assert(Math.abs(rendererState.view.position.y - 100.45) < 1e-8, "rendered camera uses crawl eye height");
+      sendPlayerPosition();
+      assert(worldSocket.sent.at(-1).position.posture === "crawl", "actual posture is sent to peers");
+      for (let i = 0; i < 11; i++) tryHorizontalMove(0, 0.1);
+      updatePosture();
+      assert(playerPosture === "stand", "player stands after leaving the tunnel");
+      blockEdits.set(blockKey(0, 100, 4), block(0, 100, 4));
+      playerPosture = "crawl";
+      assert(raycast()?.hit.join(",") === "0,100,4", "crawling raycasts from ground level");
+      blockEdits.delete(blockKey(0, 100, 4));
+      camera.pos = [4.1, 100, 4.5];
+      blockEdits.set(blockKey(4, 101, 4), { x: 4, y: 101, z: 4, type: "ladder", color: "#b78560" });
+      assert(ladderClimbFactor(-1, 0) === 0, "a crawler cannot climb a ladder above their body");
+      playerPosture = "crouch";
+      assert(ladderClimbFactor(-1, 0) === 1, "a crouching player can reach a ladder overlapping their body");
+      camera.pos = [0.5, 100, 2.6];
+      playerPosture = "stand";
+
+      const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+      Object.defineProperty(navigator, "getGamepads", { configurable: true, value: () =>
+        [{ connected: true, id: "test", axes: [0, 0, 0, 0], buttons }] });
+      buttons[10].pressed = true;
+      updateGamepad(); updatePosture();
+      assert(playerPosture === "crouch", "left stick button crouches");
+      buttons[11].pressed = true;
+      updateGamepad(); updatePosture();
+      assert(playerPosture === "crawl", "right stick button crawls");
+      buttons[10].pressed = buttons[11].pressed = false;
+      updateGamepad(); updatePosture();
+      assert(playerPosture === "stand", "controller posture buttons are hold controls");
+
+      for (const action of ["crouch", "crawl"]) {
+        const button = document.querySelector(`[data-touch-action="${action}"]`);
+        button.setPointerCapture = () => {};
+        button.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 7 }));
+        updatePosture();
+        assert(playerPosture === action, `touch ${action} button holds posture`);
+        button.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 7 }));
+        updatePosture();
+        assert(playerPosture === "stand", `touch ${action} cancellation releases posture`);
+      }
+
+      const position = { x: 5, y: 100, z: 5, yaw: 0, pitch: 0, posture: "crawl" };
+      setRemotePlayer("other", position, "Other");
+      frameDeltaMs = 100;
+      rendererState.render();
+      const world = rendererState.scene.children.find(child => child.scale.x === -1);
+      const avatar = world.children.find(child => child.isGroup && child.position.x === 5 && child.position.y === 100);
+      const body = avatar.children[0], neck = avatar.children[1], arm = avatar.children[3];
+      assert(body.rotation.x === Math.PI / 2 && neck.position.y < 0.5 &&
+        Math.abs(neck.rotation.x) < 0.01, "remote crawler lies down with head facing forward");
+      const before = arm.rotation.x;
+      setRemotePlayer("other", { ...position, z: 5.2 }, "Other");
+      rendererState.render();
+      assert(arm.rotation.x !== before, "crawling limbs animate while moving");
+      setRemotePlayer("other", { ...position, posture: "crouch" }, "Other");
+      rendererState.render();
+      assert(body.rotation.x > 0 && body.rotation.x < Math.PI / 2 && avatar.children[4].rotation.x < 0,
+        "remote crouch bends the body and legs");
+      assert(!heldItemElement.hidden && heldItemElement.style.getPropertyValue("--arm-color") === playerColor("self"),
+        "the colored arm is visible with an empty hand");
+    } finally {
+      window.WebSocket = originalSocket;
+      if (originalGamepads) Object.defineProperty(navigator, "getGamepads", originalGamepads);
+      else delete navigator.getGamepads;
+    }
+    return failures;
+  }
+  document.getElementById("game").addEventListener("load", event => {
+    const result = document.getElementById("result");
+    try {
+      const failures = event.target.contentWindow.eval(`(${runTests.toString()})()`);
+      result.textContent = failures.length ? `FAIL\n${failures.join("\n")}` : "PASS";
+    } catch (error) {
+      result.textContent = `FAIL\n${error.stack}`;
+    }
+  });
+</script>

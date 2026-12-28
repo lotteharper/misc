@@ -94,6 +94,13 @@ class WorldConsumerTests(unittest.IsolatedAsyncioTestCase):
         for invalid in ([], ["diamond_cap"] * 4, [None, None, None, 1], "diamond_cap"):
             self.assertIsNone(consumers.clean_position({**position, "armor": invalid}))
 
+    def test_position_posture_validation(self):
+        position = {"x": 1, "y": 2, "z": 3, "yaw": 0, "pitch": 0}
+        for posture in ("stand", "crouch", "crawl"):
+            self.assertEqual(consumers.clean_position({**position, "posture": posture})["posture"], posture)
+        for posture in (None, [], "flying", 1):
+            self.assertIsNone(consumers.clean_position({**position, "posture": posture}))
+
     async def test_authenticated_username_is_broadcast_on_connect_and_movement(self):
         self.consumer.scope = {
             "user": types.SimpleNamespace(pk=1, username="Alice", is_authenticated=True),
